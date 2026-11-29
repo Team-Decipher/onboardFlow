@@ -269,4 +269,61 @@ public class DocumentServiceTests
         Assert.Equal(upload.Value.DocumentId, item.DocumentId);
         Assert.Equal("bank-statement.pdf", item.FileName);
     }
+
+    [Theory]
+    [InlineData("script.sh", "application/x-sh", "#!/bin/sh\necho hi")]
+    [InlineData("malware.exe", "application/octet-stream", "MZ\x90\x00")]
+    [InlineData("spoofed.pdf", "application/pdf", "not-actually-a-pdf")]
+    [InlineData("wrong-mime.png", "image/jpeg", "\x89PNG\r\n\x1A\n")]
+    public async Task UploadAsync_WithFileTypeValidator_RejectsInvalidTypeAndStoresNothing(
+        string fileName,
+        string contentType,
+        string payloadText)
+    {
+        await using var db = CreateInMemoryDb();
+        var storage = new FakeFileStorage();
+        var audit = new FakeAuditWriter();
+        var service = CreateService(db, storage: storage, validator: new FileTypeValidator(), auditWriter: audit);
+
+        var payload = Encoding.UTF8.GetBytes(payloadText);
+        using var stream = new MemoryStream(payload);
+
+        var result = await service.UploadAsync(new UploadDocumentCommand(
+            Guid.NewGuid(), Guid.NewGuid(), fileName, contentType, payload.Length, stream));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(400, result.StatusCode);
+        Assert.Equal(FileTypeValidator.UnsupportedFileTypeErrorCode, result.ErrorCode);
+        Assert.Contains(FileValidationPolicy.AllowedFormatsSummary, result.ErrorDetail);
+        Assert.Empty(storage.Blobs);
+        Assert.Empty(db.Documents);
+        Assert.Empty(db.DocumentVersions);
+        Assert.Empty(audit.Entries);
+    }
+
+    [Fact]
+    public async Task UploadAsync_WithFileTypeValidator_ValidPdf_PersistsFullPayloadAndExactSha256()
+    {
+        await using var db = CreateInMemoryDb();
+        var storage = new FakeFileStorage();
+        var audit = new FakeAuditWriter();
+        var service = CreateService(db, storage: storage, validator: new FileTypeValidator(), auditWriter: audit);
+
+        var payload = Encoding.ASCII.GetBytes("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n");
+        var expectedSha = Convert.ToHexStringLower(SHA256.HashData(payload));
+
+        using var stream = new MemoryStream(payload);
+        var result = await service.UploadAsync(new UploadDocumentCommand(
+            Guid.NewGuid(), Guid.NewGuid(), "BANK-STATEMENT.PDF", "application/pdf", payload.Length, stream));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(201, result.StatusCode);
+        Assert.Equal(payload.Length, result.Value!.SizeBytes);
+
+        var version = await db.DocumentVersions.SingleAsync();
+        Assert.Equal(expectedSha, version.Sha256);
+        var storedBlob = Assert.Single(storage.Blobs).Value;
+        Assert.Equal(payload, storedBlob);
+        Assert.Single(audit.Entries);
+    }
 }

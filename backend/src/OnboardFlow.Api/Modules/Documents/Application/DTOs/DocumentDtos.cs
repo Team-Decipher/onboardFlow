@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace OnboardFlow.Api.Modules.Documents.Application.DTOs;
 
@@ -38,3 +39,12 @@ public sealed record DocumentOperationResult<T>(
     public static DocumentOperationResult<T> Fail(int statusCode, string? errorCode, string title, string detail) =>
         new(false, statusCode, default, errorCode, title, detail);
 }
+
+public sealed record AllowedFileFormatDto(
+    string Name,
+    IReadOnlyList<string> Extensions,
+    IReadOnlyList<string> MimeTypes);
+
+public sealed record AllowedFileTypesPolicyDto(
+    string Summary,
+    IReadOnlyList<AllowedFileFormatDto> Formats);

@@ -12,6 +12,7 @@ using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Modules.Documents.Application;
 using OnboardFlow.Api.Modules.Documents.Application.DTOs;
 using OnboardFlow.Api.Modules.Documents.Application.Services;
+using OnboardFlow.Api.Modules.Documents.Application.Validation;
 
 namespace OnboardFlow.Api.Controllers;
 
@@ -25,6 +26,11 @@ public sealed class DocumentsController : ControllerBase
     {
         _documentService = documentService;
     }
+
+    [HttpGet("api/documents/allowed-types")]
+    [ProducesResponseType(typeof(AllowedFileTypesPolicyDto), StatusCodes.Status200OK)]
+    public ActionResult<AllowedFileTypesPolicyDto> GetAllowedTypes() =>
+        Ok(FileValidationPolicy.ToPolicyDto());
 
     [HttpPost("api/cases/{caseId:guid}/checklist-items/{itemId:guid}/documents")]
     [Authorize(Roles = AppRoles.Client)]

@@ -1,3 +1,4 @@
+import { ALLOWED_FILE_TYPE_LABELS } from "./allowedFileTypes";
 import {
   CaseDocumentListItem,
   DocumentUploadError,
@@ -26,6 +27,11 @@ export function mapDocumentErrorMessage(
       return "This file is too large to upload.";
     case "document_exists":
       return "A document was already uploaded for this item.";
+    case "unsupported_file_type":
+      return (
+        serverDetail ||
+        `Unsupported file type. Allowed formats: ${ALLOWED_FILE_TYPE_LABELS}.`
+      );
     case "file_rejected":
       return serverDetail || "The selected file was rejected by the server.";
     default:
