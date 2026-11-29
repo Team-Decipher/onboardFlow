@@ -5,7 +5,14 @@ import { useRouter, useParams } from "next/navigation";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { StatusBadge } from "@/features/onboarding/components/StatusBadge";
-import { OnboardingCaseDetail, OnboardingCaseItem } from "@/features/onboarding/types/onboarding.types";
+import {
+  OnboardingCaseDetail,
+  OnboardingCaseItem,
+  RouteDocumentResponse,
+} from "@/features/onboarding/types/onboarding.types";
+import { CaseRoutingWarningBanner } from "@/features/approvals/components/CaseRoutingWarningBanner";
+import { ReviewerCell } from "@/features/approvals/components/ReviewerCell";
+import { ItemActionCell } from "@/features/approvals/components/ItemActionCell";
 
 function CaseDetailContent() {
   const router = useRouter();
@@ -17,6 +24,8 @@ function CaseDetailContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [routingWarningNotice, setRoutingWarningNotice] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -26,7 +35,6 @@ function CaseDetailContent() {
     let ignore = false;
     const fetchCase = async () => {
       try {
-        setLoading(true);
         const token = localStorage.getItem("onboardflow_token");
         const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
 
@@ -54,7 +62,38 @@ function CaseDetailContent() {
     return () => {
       ignore = true;
     };
-  }, [apiUrl, caseId]);
+  }, [apiUrl, caseId, reloadNonce]);
+
+  const handleRouteResult = (
+    item: OnboardingCaseItem,
+    ok: boolean,
+    response: RouteDocumentResponse | null,
+    errorMessage?: string
+  ) => {
+    setRoutingWarningNotice(null);
+    setActionNotice(null);
+
+    if (!ok || errorMessage) {
+      setRoutingWarningNotice(
+        errorMessage || response?.warning || `Unable to route '${item.documentName}' for review.`
+      );
+      return;
+    }
+
+    if (response?.routed) {
+      const reviewerDisplay = response.approvalStep?.reviewerName || item.reviewerName;
+      setActionNotice(
+        `Document '${item.documentName}' routed to ${reviewerDisplay}. Status is now "${response.status || "In review"}".`
+      );
+    } else {
+      setRoutingWarningNotice(
+        response?.warning ||
+          `No reviewer is assigned to '${item.documentName}'. Assign a reviewer to route this document for review.`
+      );
+    }
+
+    setReloadNonce((n) => n + 1);
+  };
 
   const handleDocumentAction = (item: OnboardingCaseItem) => {
     if (item.status === "Approved" || item.status === "In review") {
@@ -206,6 +245,12 @@ function CaseDetailContent() {
               {/* TAB 1: DOCUMENTS */}
               {activeTab === "documents" && (
                 <div className="space-y-4">
+                  <CaseRoutingWarningBanner
+                    warnings={caseData.routingWarnings}
+                    manualWarning={routingWarningNotice}
+                    onDismissManualWarning={() => setRoutingWarningNotice(null)}
+                  />
+
                   {/* Attention Banner if applicable */}
                   {caseData.attentionBannerMessage && (
                     <div className="bg-[#fffbeb] border border-[#fef3c7] rounded-xl p-4 flex items-start gap-3">
@@ -282,7 +327,7 @@ function CaseDetailContent() {
 
                                 {/* Reviewer */}
                                 <td className="py-4 px-6 text-xs text-slate-700">
-                                  {item.reviewerName || "Legal"}
+                                  <ReviewerCell item={item} />
                                 </td>
 
                                 {/* Due Date */}
@@ -292,13 +337,13 @@ function CaseDetailContent() {
 
                                 {/* Action */}
                                 <td className="py-4 px-6 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDocumentAction(item)}
-                                    className="text-xs font-semibold text-[#0b7c74] hover:text-[#096b64] cursor-pointer transition-colors"
-                                  >
-                                    {actionLabel}
-                                  </button>
+                                  <ItemActionCell
+                                    caseId={caseData.id}
+                                    item={item}
+                                    defaultLabel={actionLabel}
+                                    onDefaultAction={handleDocumentAction}
+                                    onRouteResult={handleRouteResult}
+                                  />
                                 </td>
                               </tr>
                             );

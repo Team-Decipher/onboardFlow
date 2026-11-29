@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,7 +17,8 @@ public sealed record DocumentMetadataDto(
     string ContentType,
     long SizeBytes,
     DateTime UploadedAt,
-    Guid UploadedBy);
+    Guid UploadedBy,
+    Guid? CurrentVersionId = null);
 
 /// <summary>
 /// Public contract for other modules to query document metadata without accessing file bytes or storage URLs.
@@ -24,4 +26,5 @@ public sealed record DocumentMetadataDto(
 public interface IDocumentReader
 {
     Task<DocumentMetadataDto?> GetDocumentForItemAsync(Guid caseId, Guid checklistItemId, CancellationToken ct = default);
+    Task<IReadOnlyList<DocumentMetadataDto>> GetDocumentsForCaseAsync(Guid caseId, CancellationToken ct = default);
 }

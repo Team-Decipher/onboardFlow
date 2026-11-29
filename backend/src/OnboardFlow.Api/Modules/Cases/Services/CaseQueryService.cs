@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using OnboardFlow.Api.Modules.Approvals.Services;
 using OnboardFlow.Api.Modules.Cases.DTOs;
 using OnboardFlow.Api.Modules.Cases.Repositories;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
@@ -114,7 +115,7 @@ public class CaseQueryService : ICaseQueryService
         var stage = DetermineStage(c);
         var normalizedStatus = DetermineStatus(c);
 
-        return new CaseSummaryDto
+        var dto = new CaseSummaryDto
         {
             Id = c.Id,
             CaseReference = c.ReferenceCode,
@@ -126,6 +127,9 @@ public class CaseQueryService : ICaseQueryService
             OwnerUserId = c.OwnerUserId,
             ClientOrganisationId = c.ClientOrganisationId
         };
+
+        ApprovalRoutingService.PopulateSummaryWarnings(c, dto);
+        return dto;
     }
 
     private static string DetermineStage(OnboardingCase c)

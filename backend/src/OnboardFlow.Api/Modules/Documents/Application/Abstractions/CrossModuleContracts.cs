@@ -33,3 +33,22 @@ public interface IAuditWriter
 {
     Task WriteAsync(Guid actorId, string action, string entityType, Guid entityId, CancellationToken ct = default);
 }
+
+public sealed record DocumentRoutingOutcome(
+    bool Routed,
+    string? ItemStatus,
+    Guid? ApprovalStepId,
+    string? Warning);
+
+public interface IDocumentApprovalRouter
+{
+    Task<DocumentRoutingOutcome> RouteAfterUploadAsync(
+        Guid caseId,
+        Guid checklistItemId,
+        Guid documentId,
+        Guid documentVersionId,
+        int versionNumber,
+        string fileName,
+        Guid actorId,
+        CancellationToken ct = default);
+}
