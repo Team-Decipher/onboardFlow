@@ -201,16 +201,38 @@ export function DocumentUploadPanel({
 
       {/* Success Banner */}
       {state === "success" && uploadedDoc && (
-        <div
-          role="status"
-          className="mt-4 rounded-xl bg-emerald-950/60 border border-emerald-700/60 px-4 py-3 text-xs text-emerald-200"
-        >
-          <p className="font-semibold text-emerald-100">
-            Document uploaded successfully (Version {uploadedDoc.versionNumber})
-          </p>
-          <p className="mt-1 text-emerald-300">
-            {uploadedDoc.fileName} &middot; {formatBytes(uploadedDoc.sizeBytes)}
-          </p>
+        <div className="mt-4 space-y-2.5">
+          <div
+            role="status"
+            className="rounded-xl bg-emerald-950/60 border border-emerald-700/60 px-4 py-3 text-xs text-emerald-200"
+          >
+            <p className="font-semibold text-emerald-100">
+              Document uploaded successfully (Version {uploadedDoc.versionNumber})
+            </p>
+            <p className="mt-1 text-emerald-300">
+              {uploadedDoc.fileName} &middot; {formatBytes(uploadedDoc.sizeBytes)}
+            </p>
+            {uploadedDoc.routed && (
+              <p className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#eef2ff] text-[#4f46e5] font-medium">
+                Routed to reviewer &middot; Status: {uploadedDoc.itemStatus || "In review"}
+              </p>
+            )}
+          </div>
+
+          {uploadedDoc.routingWarning && (
+            <div
+              role="alert"
+              className="rounded-xl bg-amber-950/60 border border-amber-600/60 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5"
+            >
+              <svg className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+              <div>
+                <p className="font-semibold text-amber-100">Not routed for review</p>
+                <p className="mt-0.5 text-amber-200">{uploadedDoc.routingWarning}</p>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

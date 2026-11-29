@@ -5,6 +5,10 @@ export interface UploadDocumentResponse {
   contentType: string;
   sizeBytes: number;
   uploadedAt: string;
+  routed?: boolean;
+  itemStatus?: string | null;
+  approvalStepId?: string | null;
+  routingWarning?: string | null;
 }
 
 export interface CaseDocumentListItem {

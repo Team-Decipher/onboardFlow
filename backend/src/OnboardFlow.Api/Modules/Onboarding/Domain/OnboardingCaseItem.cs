@@ -3,6 +3,14 @@ using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 
 namespace OnboardFlow.Api.Modules.Onboarding.Domain;
 
+public static class OnboardingItemStatuses
+{
+    public const string Missing = "Missing";
+    public const string InReview = "In review";
+    public const string NeedsCorrection = "Needs correction";
+    public const string Approved = "Approved";
+}
+
 public class OnboardingCaseItem
 {
     public Guid Id { get; set; } = Guid.NewGuid();

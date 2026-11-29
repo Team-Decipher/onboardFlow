@@ -2,6 +2,7 @@ using System;
 using Microsoft.EntityFrameworkCore;
 using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Models;
+using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Checklists.Domain;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
@@ -23,6 +24,7 @@ public class AppDbContext : DbContext
     public DbSet<ChecklistItem> ChecklistItems => Set<ChecklistItem>();
     public DbSet<OnboardingCase> OnboardingCases => Set<OnboardingCase>();
     public DbSet<OnboardingCaseItem> OnboardingCaseItems => Set<OnboardingCaseItem>();
+    public DbSet<ApprovalStep> ApprovalSteps => Set<ApprovalStep>();
     public DbSet<Organisation> Organisations => Set<Organisation>();
     public DbSet<LinkedCase> LinkedCases => Set<LinkedCase>();
 
@@ -62,7 +64,9 @@ public class AppDbContext : DbContext
             entity.ToTable("AuditLogs");
             entity.HasKey(a => a.Id);
             entity.Property(a => a.Action).IsRequired().HasMaxLength(128);
+            entity.Property(a => a.ActorName).HasMaxLength(256);
             entity.HasIndex(a => a.TimestampUtc);
+            entity.HasIndex(a => a.RelatedCaseId);
         });
 
         // ClientType configuration
@@ -160,6 +164,42 @@ public class AppDbContext : DbContext
                   .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasIndex(i => i.OnboardingCaseId);
+        });
+
+        // ApprovalStep configuration (US-26+)
+        modelBuilder.Entity<ApprovalStep>(entity =>
+        {
+            entity.ToTable("ApprovalSteps");
+            entity.HasKey(s => s.Id);
+            entity.Property(s => s.SequenceOrder).HasDefaultValue(1);
+            entity.Property(s => s.DocumentVersionNumber).HasDefaultValue(1);
+            entity.Property(s => s.Status)
+                  .HasConversion<string>()
+                  .HasMaxLength(50)
+                  .IsRequired();
+            entity.Property(s => s.DecisionComment).HasMaxLength(2000);
+
+            entity.HasOne(s => s.CaseChecklistItem)
+                  .WithMany()
+                  .HasForeignKey(s => s.CaseChecklistItemId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(s => s.OnboardingCase)
+                  .WithMany()
+                  .HasForeignKey(s => s.OnboardingCaseId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(s => s.Reviewer)
+                  .WithMany()
+                  .HasForeignKey(s => s.ReviewerId)
+                  .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(s => s.CaseChecklistItemId);
+            entity.HasIndex(s => s.OnboardingCaseId);
+            entity.HasIndex(s => new { s.ReviewerId, s.Status });
+            entity.HasIndex(s => new { s.CaseChecklistItemId, s.DocumentVersionId, s.SequenceOrder })
+                  .IsUnique()
+                  .HasFilter("\"Status\" = 'Pending' AND \"DocumentVersionId\" IS NOT NULL");
         });
 
         // Seed initial templates and client types matching Figma design

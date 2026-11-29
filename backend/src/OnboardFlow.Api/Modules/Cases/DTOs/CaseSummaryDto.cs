@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace OnboardFlow.Api.Modules.Cases.DTOs;
 
@@ -13,4 +14,6 @@ public class CaseSummaryDto
     public string Status { get; set; } = string.Empty;
     public Guid OwnerUserId { get; set; }
     public Guid ClientOrganisationId { get; set; }
+    public bool IsUnrouted { get; set; }
+    public List<string> RoutingWarnings { get; set; } = new();
 }

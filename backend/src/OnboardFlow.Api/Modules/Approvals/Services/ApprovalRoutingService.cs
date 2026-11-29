@@ -1,0 +1,453 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
+using OnboardFlow.Api.Data;
+using OnboardFlow.Api.Modules.Approvals.Domain;
+using OnboardFlow.Api.Modules.Approvals.DTOs;
+using OnboardFlow.Api.Modules.Cases.DTOs;
+using OnboardFlow.Api.Modules.Documents.Contracts;
+using OnboardFlow.Api.Modules.Onboarding.Domain;
+using OnboardFlow.Api.Modules.Onboarding.DTOs;
+using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
+
+namespace OnboardFlow.Api.Modules.Approvals.Services;
+
+/// <summary>
+/// Application service implementing US-26 document-to-reviewer routing.
+/// </summary>
+public sealed class ApprovalRoutingService : IApprovalRoutingService
+{
+    private readonly AppDbContext _context;
+    private readonly IDocumentReader? _documentReader;
+
+    public ApprovalRoutingService(AppDbContext context, IDocumentReader? documentReader = null)
+    {
+        _context = context;
+        _documentReader = documentReader;
+    }
+
+    public async Task<RouteDocumentResult> RouteDocumentToReviewerAsync(
+        RouteDocumentCommand command,
+        CancellationToken ct = default)
+    {
+        var item = await _context.OnboardingCaseItems
+            .Include(i => i.OnboardingCase)
+            .Include(i => i.AssignedReviewer)
+            .FirstOrDefaultAsync(
+                i => i.Id == command.ChecklistItemId && i.OnboardingCaseId == command.CaseId,
+                ct);
+
+        if (item is null)
+        {
+            return new RouteDocumentResult
+            {
+                Found = false,
+                HasDocument = false,
+                Routed = false,
+                Warning = $"Checklist item '{command.ChecklistItemId}' on case '{command.CaseId}' was not found."
+            };
+        }
+
+        var docId = command.DocumentId;
+        var versionId = command.DocumentVersionId;
+        var versionNumber = command.DocumentVersionNumber;
+        var fileName = command.UploadedFileName;
+
+        if ((!docId.HasValue || !versionId.HasValue || string.IsNullOrWhiteSpace(fileName)) && _documentReader is not null)
+        {
+            var docMeta = await _documentReader.GetDocumentForItemAsync(command.CaseId, command.ChecklistItemId, ct);
+            if (docMeta is not null)
+            {
+                docId ??= docMeta.DocumentId;
+                versionId ??= docMeta.CurrentVersionId;
+                versionNumber ??= docMeta.CurrentVersionNumber;
+                if (string.IsNullOrWhiteSpace(fileName))
+                {
+                    fileName = docMeta.FileName;
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            fileName = item.UploadedFileName;
+        }
+
+        var hasDocument = docId.HasValue || !string.IsNullOrWhiteSpace(fileName);
+        if (!hasDocument)
+        {
+            return new RouteDocumentResult
+            {
+                Found = true,
+                HasDocument = false,
+                Routed = false,
+                Status = item.Status,
+                Warning = $"No document has been uploaded for '{item.DocumentName}'. Upload a document before routing for review."
+            };
+        }
+
+        // Sync uploaded file name cleanly even if routing is blocked by missing/deactivated reviewer
+        var fileNameSynced = false;
+        if (!string.IsNullOrWhiteSpace(fileName) && !string.Equals(item.UploadedFileName, fileName, StringComparison.Ordinal))
+        {
+            item.UploadedFileName = fileName;
+            item.UpdatedAtUtc = DateTime.UtcNow;
+            fileNameSynced = true;
+        }
+
+        // Guard: No assigned reviewer or missing/deactivated reviewer -> do NOT create ApprovalStep, do NOT set In review
+        if (!item.AssignedReviewerId.HasValue || item.AssignedReviewer is null)
+        {
+            if (fileNameSynced)
+            {
+                await _context.SaveChangesAsync(ct);
+            }
+
+            return new RouteDocumentResult
+            {
+                Found = true,
+                HasDocument = true,
+                Routed = false,
+                Status = item.Status,
+                ApprovalStep = null,
+                Warning = $"No reviewer is assigned to '{item.DocumentName}'. Assign a reviewer to route this document for review."
+            };
+        }
+
+        if (!item.AssignedReviewer.IsActive)
+        {
+            if (fileNameSynced)
+            {
+                await _context.SaveChangesAsync(ct);
+            }
+
+            return new RouteDocumentResult
+            {
+                Found = true,
+                HasDocument = true,
+                Routed = false,
+                Status = item.Status,
+                ApprovalStep = null,
+                Warning = $"Assigned reviewer '{item.AssignedReviewer.FullName}' for '{item.DocumentName}' is deactivated. Assign an active reviewer to route this document for review."
+            };
+        }
+
+        var reviewer = item.AssignedReviewer;
+        var resolvedVersionNumber = versionNumber ?? 1;
+
+        // Prevent duplicate Pending approval steps for the same document version
+        var pendingStepsQuery = _context.ApprovalSteps
+            .Where(s => s.CaseChecklistItemId == item.Id &&
+                        s.Status == ApprovalStepStatus.Pending &&
+                        s.SequenceOrder == 1);
+
+        if (versionId.HasValue)
+        {
+            pendingStepsQuery = pendingStepsQuery.Where(s => s.DocumentVersionId == versionId.Value);
+        }
+        else if (docId.HasValue)
+        {
+            pendingStepsQuery = pendingStepsQuery.Where(s => s.DocumentId == docId.Value && s.DocumentVersionNumber == resolvedVersionNumber);
+        }
+
+        var existingPending = await pendingStepsQuery.FirstOrDefaultAsync(ct);
+        if (existingPending is not null)
+        {
+            var statusUpdated = false;
+            if (!string.Equals(item.Status, OnboardingItemStatuses.InReview, StringComparison.OrdinalIgnoreCase))
+            {
+                item.Status = OnboardingItemStatuses.InReview;
+                item.ReviewerName = reviewer.FullName;
+                item.UpdatedAtUtc = DateTime.UtcNow;
+                statusUpdated = true;
+            }
+
+            if (fileNameSynced || statusUpdated)
+            {
+                await _context.SaveChangesAsync(ct);
+            }
+
+            return new RouteDocumentResult
+            {
+                Found = true,
+                HasDocument = true,
+                Routed = true,
+                AlreadyRouted = true,
+                Status = item.Status,
+                ApprovalStep = MapToDto(existingPending, reviewer.FullName),
+                Warning = null
+            };
+        }
+
+        var (actorName, actorEmail, actorRole) = await ResolveActorInfoAsync(command, ct);
+        var now = DateTime.UtcNow;
+
+        var approvalStep = new ApprovalStep
+        {
+            Id = Guid.NewGuid(),
+            CaseChecklistItemId = item.Id,
+            OnboardingCaseId = item.OnboardingCaseId,
+            DocumentId = docId,
+            DocumentVersionId = versionId,
+            DocumentVersionNumber = resolvedVersionNumber,
+            ReviewerId = reviewer.Id,
+            SequenceOrder = 1,
+            Status = ApprovalStepStatus.Pending,
+            DueDate = item.DueDate,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now
+        };
+
+        var caseRef = item.OnboardingCase?.ReferenceCode ?? item.OnboardingCaseId.ToString();
+        var dueDateText = item.DueDate.HasValue
+            ? item.DueDate.Value.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)
+            : "No due date";
+
+        var auditEntry = new AuditEntry
+        {
+            Id = Guid.NewGuid(),
+            Action = "Document routed to reviewer",
+            ActorId = command.ActorId?.ToString(),
+            ActorName = actorName,
+            ActorEmail = actorEmail,
+            ActorRole = actorRole,
+            RelatedCaseId = item.OnboardingCaseId,
+            TargetEntity = nameof(ApprovalStep),
+            TargetId = approvalStep.Id.ToString(),
+            TimestampUtc = now,
+            Details = $"Routed '{item.DocumentName}' (v{resolvedVersionNumber}) for case {caseRef} to reviewer '{reviewer.FullName}' (due: {dueDateText})."
+        };
+
+        if (_context.Database.IsRelational())
+        {
+            await using var tx = await _context.Database.BeginTransactionAsync(ct);
+            await PersistRoutingTransactionAsync(item, reviewer.FullName, approvalStep, auditEntry, now, ct);
+            await tx.CommitAsync(ct);
+        }
+        else
+        {
+            await PersistRoutingTransactionAsync(item, reviewer.FullName, approvalStep, auditEntry, now, ct);
+        }
+
+        return new RouteDocumentResult
+        {
+            Found = true,
+            HasDocument = true,
+            Routed = true,
+            AlreadyRouted = false,
+            Status = item.Status,
+            ApprovalStep = MapToDto(approvalStep, reviewer.FullName),
+            Warning = null
+        };
+    }
+
+    private async Task PersistRoutingTransactionAsync(
+        OnboardingCaseItem item,
+        string reviewerFullName,
+        ApprovalStep approvalStep,
+        AuditEntry auditEntry,
+        DateTime now,
+        CancellationToken ct)
+    {
+        item.Status = OnboardingItemStatuses.InReview;
+        item.ReviewerName = reviewerFullName;
+        item.UpdatedAtUtc = now;
+
+        _context.ApprovalSteps.Add(approvalStep);
+        _context.AuditLogs.Add(auditEntry);
+        await _context.SaveChangesAsync(ct);
+    }
+
+    private async Task<(string ActorName, string? ActorEmail, string? ActorRole)> ResolveActorInfoAsync(
+        RouteDocumentCommand command,
+        CancellationToken ct)
+    {
+        var name = command.ActorName;
+        var email = command.ActorEmail;
+        var role = command.ActorRole;
+
+        if (command.ActorId.HasValue && (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(email)))
+        {
+            var actorUser = await _context.Users
+                .AsNoTracking()
+                .Where(u => u.Id == command.ActorId.Value)
+                .Select(u => new { u.FullName, u.Email, u.Role })
+                .FirstOrDefaultAsync(ct);
+
+            if (actorUser is not null)
+            {
+                name ??= actorUser.FullName;
+                email ??= actorUser.Email;
+                role ??= actorUser.Role;
+            }
+        }
+
+        name ??= email ?? "System";
+        return (name, email, role);
+    }
+
+    public async Task EnrichCaseDetailAsync(
+        OnboardingCase domainCase,
+        OnboardingCaseDetailDto detailDto,
+        CancellationToken ct = default)
+    {
+        var domainItemsById = domainCase.Items.ToDictionary(i => i.Id);
+
+        var caseSteps = await _context.ApprovalSteps
+            .Include(s => s.Reviewer)
+            .AsNoTracking()
+            .Where(s => s.OnboardingCaseId == domainCase.Id)
+            .OrderByDescending(s => s.CreatedAtUtc)
+            .ThenBy(s => s.SequenceOrder)
+            .ToListAsync(ct);
+
+        var stepsByItemId = caseSteps
+            .GroupBy(s => s.CaseChecklistItemId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var docsByItemId = new Dictionary<Guid, DocumentMetadataDto>();
+        if (_documentReader is not null)
+        {
+            var caseDocs = await _documentReader.GetDocumentsForCaseAsync(domainCase.Id, ct);
+            foreach (var doc in caseDocs)
+            {
+                docsByItemId[doc.ChecklistItemId] = doc;
+            }
+        }
+
+        foreach (var itemDto in detailDto.Items)
+        {
+            domainItemsById.TryGetValue(itemDto.Id, out var domainItem);
+            docsByItemId.TryGetValue(itemDto.Id, out var docMeta);
+            stepsByItemId.TryGetValue(itemDto.Id, out var itemSteps);
+
+            var activeStep = itemSteps?.FirstOrDefault(s =>
+                (s.Status == ApprovalStepStatus.Pending || s.Status == ApprovalStepStatus.Approved) &&
+                (docMeta?.CurrentVersionId is null || !s.DocumentVersionId.HasValue || s.DocumentVersionId == docMeta.CurrentVersionId));
+
+            var latestStep = activeStep ?? itemSteps?.FirstOrDefault();
+
+            if (docMeta is not null && string.IsNullOrWhiteSpace(itemDto.UploadedFileName))
+            {
+                itemDto.UploadedFileName = docMeta.FileName;
+            }
+
+            var isUploaded = docMeta is not null || !string.IsNullOrWhiteSpace(itemDto.UploadedFileName);
+            var assignedReviewer = domainItem?.AssignedReviewer;
+            var hasValidReviewer = domainItem is not null
+                ? (domainItem.AssignedReviewerId.HasValue && assignedReviewer is not null && assignedReviewer.IsActive)
+                : itemDto.AssignedReviewerId.HasValue;
+
+            var isInReviewOrApproved =
+                itemDto.Status.Equals(OnboardingItemStatuses.InReview, StringComparison.OrdinalIgnoreCase) ||
+                itemDto.Status.Equals("InReview", StringComparison.OrdinalIgnoreCase) ||
+                itemDto.Status.Equals(OnboardingItemStatuses.Approved, StringComparison.OrdinalIgnoreCase);
+
+            var isNeedsCorrection =
+                itemDto.Status.Equals(OnboardingItemStatuses.NeedsCorrection, StringComparison.OrdinalIgnoreCase) ||
+                itemDto.Status.Equals("NeedsCorrection", StringComparison.OrdinalIgnoreCase);
+
+            var isRouted = activeStep is not null || isInReviewOrApproved;
+            var isUnrouted = isUploaded && !isRouted && (docMeta is not null || !isNeedsCorrection);
+
+            string? routingWarning = null;
+            if (isUnrouted)
+            {
+                if (!itemDto.AssignedReviewerId.HasValue || (domainItem is not null && assignedReviewer is null))
+                {
+                    routingWarning = $"No reviewer is assigned to '{itemDto.DocumentName}'. Assign a reviewer to route this document for review.";
+                }
+                else if (assignedReviewer is not null && !assignedReviewer.IsActive)
+                {
+                    routingWarning = $"Assigned reviewer '{assignedReviewer.FullName}' for '{itemDto.DocumentName}' is deactivated. Assign an active reviewer to route this document for review.";
+                }
+            }
+
+            if (assignedReviewer is not null)
+            {
+                itemDto.ReviewerName = assignedReviewer.IsActive
+                    ? assignedReviewer.FullName
+                    : $"{assignedReviewer.FullName} (Deactivated)";
+            }
+            else if (!itemDto.AssignedReviewerId.HasValue && isUnrouted)
+            {
+                itemDto.ReviewerName = "No reviewer assigned";
+            }
+            else if (domainItem is not null && string.IsNullOrWhiteSpace(domainItem.ReviewerName))
+            {
+                itemDto.ReviewerName = "No reviewer assigned";
+            }
+
+            itemDto.HasAssignedReviewer = hasValidReviewer;
+            itemDto.DocumentId = docMeta?.DocumentId ?? latestStep?.DocumentId;
+            itemDto.DocumentVersionId = docMeta?.CurrentVersionId ?? latestStep?.DocumentVersionId;
+            itemDto.IsUploaded = isUploaded;
+            itemDto.IsRouted = isRouted;
+            itemDto.IsUnrouted = isUnrouted;
+            itemDto.RoutingWarning = routingWarning;
+            itemDto.CurrentApprovalStep = latestStep is not null ? MapToDto(latestStep, itemDto.ReviewerName) : null;
+        }
+
+        detailDto.RoutingWarnings = detailDto.Items
+            .Where(x => !string.IsNullOrWhiteSpace(x.RoutingWarning))
+            .Select(x => x.RoutingWarning!)
+            .ToList();
+        detailDto.HasUnroutedDocuments = detailDto.Items.Any(x => x.IsUnrouted);
+    }
+
+    public static void PopulateSummaryWarnings(OnboardingCase onboardingCase, CaseSummaryDto dto)
+    {
+        if (onboardingCase.Items is null) return;
+
+        var warnings = new List<string>();
+        foreach (var item in onboardingCase.Items)
+        {
+            var isUploaded = !string.IsNullOrWhiteSpace(item.UploadedFileName);
+            var isRoutedOrProcessed =
+                string.Equals(item.Status, OnboardingItemStatuses.InReview, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Status, "InReview", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Status, OnboardingItemStatuses.Approved, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Status, OnboardingItemStatuses.NeedsCorrection, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Status, "NeedsCorrection", StringComparison.OrdinalIgnoreCase);
+
+            if (isUploaded && !isRoutedOrProcessed)
+            {
+                if (!item.AssignedReviewerId.HasValue || item.AssignedReviewer is null)
+                {
+                    warnings.Add($"No reviewer is assigned to '{item.DocumentName}'. Assign a reviewer to route this document for review.");
+                }
+                else if (!item.AssignedReviewer.IsActive)
+                {
+                    warnings.Add($"Assigned reviewer '{item.AssignedReviewer.FullName}' for '{item.DocumentName}' is deactivated. Assign an active reviewer to route this document for review.");
+                }
+            }
+        }
+
+        dto.IsUnrouted = warnings.Count > 0;
+        dto.RoutingWarnings = warnings;
+    }
+
+    public static ApprovalStepDto MapToDto(ApprovalStep step, string? reviewerName = null)
+    {
+        return new ApprovalStepDto
+        {
+            Id = step.Id,
+            CaseChecklistItemId = step.CaseChecklistItemId,
+            OnboardingCaseId = step.OnboardingCaseId,
+            DocumentId = step.DocumentId,
+            DocumentVersionId = step.DocumentVersionId,
+            DocumentVersionNumber = step.DocumentVersionNumber,
+            ReviewerId = step.ReviewerId,
+            ReviewerName = reviewerName ?? step.Reviewer?.FullName ?? "Assigned Reviewer",
+            SequenceOrder = step.SequenceOrder,
+            Status = step.Status.ToString(),
+            DueDate = step.DueDate,
+            CreatedAtUtc = step.CreatedAtUtc,
+            UpdatedAtUtc = step.UpdatedAtUtc
+        };
+    }
+}

@@ -8,6 +8,8 @@ using Microsoft.EntityFrameworkCore;
 using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Data;
 using OnboardFlow.Api.Models;
+using OnboardFlow.Api.Modules.Approvals.Services;
+using OnboardFlow.Api.Modules.Documents.Contracts;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
 using OnboardFlow.Api.Modules.Onboarding.DTOs;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
@@ -17,10 +19,17 @@ namespace OnboardFlow.Api.Modules.Onboarding.Services;
 public class OnboardingCaseService : IOnboardingCaseService
 {
     private readonly AppDbContext _context;
+    private readonly IDocumentReader? _documentReader;
+    private readonly IApprovalRoutingService? _approvalRoutingService;
 
-    public OnboardingCaseService(AppDbContext context)
+    public OnboardingCaseService(
+        AppDbContext context,
+        IDocumentReader? documentReader = null,
+        IApprovalRoutingService? approvalRoutingService = null)
     {
         _context = context;
+        _documentReader = documentReader;
+        _approvalRoutingService = approvalRoutingService;
     }
 
     public async Task<OnboardingCaseListResponse> GetCasesAsync(
@@ -159,6 +168,7 @@ public class OnboardingCaseService : IOnboardingCaseService
                 .ThenInclude(t => t!.DefaultChecklistTemplate)
             .Include(c => c.OwnerUser)
             .Include(c => c.Items.OrderBy(i => i.OrderIndex))
+                .ThenInclude(i => i.AssignedReviewer)
             .AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == id);
 
@@ -296,8 +306,8 @@ public class OnboardingCaseService : IOnboardingCaseService
                         itemDueDate = onboardingCase.TargetCompletionDate;
                     }
 
-                    // Default reviewer tag: if assigned user has role Reviewer or department
-                    string reviewerTag = "Reviewer";
+                    // Preserve null ReviewerName when no reviewer user is assigned
+                    string? reviewerTag = null;
                     if (tplItem.AssignedReviewerId.HasValue)
                     {
                         var reviewerUser = await _context.Users.FindAsync(tplItem.AssignedReviewerId.Value);
@@ -305,11 +315,6 @@ public class OnboardingCaseService : IOnboardingCaseService
                         {
                             reviewerTag = reviewerUser.FullName;
                         }
-                    }
-                    else
-                    {
-                        // Use standard department tag based on document
-                        reviewerTag = InferReviewerDepartment(tplItem.DocumentName);
                     }
 
                     itemsToCreate.Add(new OnboardingCaseItem
@@ -354,7 +359,7 @@ public class OnboardingCaseService : IOnboardingCaseService
                     IsRequired = true,
                     OrderIndex = i + 1,
                     Status = "Missing",
-                    ReviewerName = InferReviewerDepartment(doc),
+                    ReviewerName = null,
                     DueDate = onboardingCase.TargetCompletionDate.AddDays(-2),
                     CreatedAtUtc = DateTime.UtcNow
                 });
@@ -640,7 +645,8 @@ public class OnboardingCaseService : IOnboardingCaseService
         var caseIdStr = c.Id.ToString();
         var recentAudits = await _context.AuditLogs
             .AsNoTracking()
-            .Where(a => (a.TargetEntity == "OnboardingCase" && a.TargetId == caseIdStr) ||
+            .Where(a => a.RelatedCaseId == c.Id ||
+                        (a.TargetEntity == "OnboardingCase" && a.TargetId == caseIdStr) ||
                         a.Details.Contains(c.ReferenceCode))
             .OrderByDescending(a => a.TimestampUtc)
             .Take(10)
@@ -650,7 +656,7 @@ public class OnboardingCaseService : IOnboardingCaseService
         {
             Id = a.Id,
             Action = a.Action,
-            Actor = a.User ?? a.ActorEmail ?? "System",
+            Actor = a.ActorName ?? a.User ?? a.ActorEmail ?? "System",
             Details = a.Details,
             TimestampUtc = a.TimestampUtc,
             DateDisplay = a.TimestampUtc.ToString("dd MMM yyyy, HH:mm", CultureInfo.InvariantCulture)
@@ -730,7 +736,7 @@ public class OnboardingCaseService : IOnboardingCaseService
             }
         };
 
-        return new OnboardingCaseDetailDto
+        var detailDto = new OnboardingCaseDetailDto
         {
             Id = c.Id,
             ReferenceCode = c.ReferenceCode,
@@ -776,5 +782,10 @@ public class OnboardingCaseService : IOnboardingCaseService
             CreatedAtUtc = c.CreatedAtUtc,
             UpdatedAtUtc = c.UpdatedAtUtc
         };
+
+        var routingService = _approvalRoutingService ?? new ApprovalRoutingService(_context, _documentReader);
+        await routingService.EnrichCaseDetailAsync(c, detailDto);
+
+        return detailDto;
     }
 }

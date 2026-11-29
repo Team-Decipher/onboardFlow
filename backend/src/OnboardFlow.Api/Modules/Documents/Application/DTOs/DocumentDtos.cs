@@ -8,7 +8,11 @@ public sealed record UploadDocumentResponseDto(
     string FileName,
     string ContentType,
     long SizeBytes,
-    DateTime UploadedAt);
+    DateTime UploadedAt,
+    bool Routed = false,
+    string? ItemStatus = null,
+    Guid? ApprovalStepId = null,
+    string? RoutingWarning = null);
 
 public sealed record CaseDocumentListItemDto(
     Guid DocumentId,

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using OnboardFlow.Api.Modules.Approvals.DTOs;
 
 namespace OnboardFlow.Api.Modules.Onboarding.DTOs;
 
@@ -76,9 +77,17 @@ public class OnboardingCaseItemDto
     public string Status { get; set; } = "Missing";
     public Guid? AssignedReviewerId { get; set; }
     public string ReviewerName { get; set; } = "Unassigned";
+    public bool HasAssignedReviewer { get; set; }
     public DateTime? DueDate { get; set; }
     public string DueDateDisplay { get; set; } = string.Empty;
     public string? UploadedFileName { get; set; }
+    public Guid? DocumentId { get; set; }
+    public Guid? DocumentVersionId { get; set; }
+    public bool IsUploaded { get; set; }
+    public bool IsRouted { get; set; }
+    public bool IsUnrouted { get; set; }
+    public string? RoutingWarning { get; set; }
+    public ApprovalStepDto? CurrentApprovalStep { get; set; }
 }
 
 public class CaseTimelineEventDto
@@ -157,6 +166,8 @@ public class OnboardingCaseDetailDto
 
     public string? AttentionBannerMessage { get; set; }
     public string? AttentionBannerSubtitle { get; set; }
+    public bool HasUnroutedDocuments { get; set; }
+    public List<string> RoutingWarnings { get; set; } = new();
 
     public List<OnboardingCaseItemDto> Items { get; set; } = new();
     public List<CaseTimelineEventDto> Timeline { get; set; } = new();

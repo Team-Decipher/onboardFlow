@@ -298,6 +298,73 @@ namespace OnboardFlow.Api.Migrations
                     b.ToTable("LinkedCases");
                 });
 
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalStep", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CaseChecklistItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DecisionComment")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<Guid?>("DocumentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("DocumentVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("DocumentVersionNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<DateTime?>("DueDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("OnboardingCaseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ReviewerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SequenceOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CaseChecklistItemId");
+
+                    b.HasIndex("OnboardingCaseId");
+
+                    b.HasIndex("ReviewerId", "Status");
+
+                    b.HasIndex("CaseChecklistItemId", "DocumentVersionId", "SequenceOrder")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Pending' AND \"DocumentVersionId\" IS NOT NULL");
+
+                    b.ToTable("ApprovalSteps", (string)null);
+                });
+
             modelBuilder.Entity("OnboardFlow.Api.Modules.Checklists.Domain.ChecklistItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -474,12 +541,19 @@ namespace OnboardFlow.Api.Migrations
                     b.Property<string>("ActorId")
                         .HasColumnType("text");
 
+                    b.Property<string>("ActorName")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
                     b.Property<string>("ActorRole")
                         .HasColumnType("text");
 
                     b.Property<string>("Details")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<Guid?>("RelatedCaseId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("TargetEntity")
                         .HasColumnType("text");
@@ -491,6 +565,8 @@ namespace OnboardFlow.Api.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("RelatedCaseId");
 
                     b.HasIndex("TimestampUtc");
 
@@ -602,6 +678,33 @@ namespace OnboardFlow.Api.Migrations
                         .HasForeignKey("OrganisationId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalStep", b =>
+                {
+                    b.HasOne("OnboardFlow.Api.Modules.Onboarding.Domain.OnboardingCaseItem", "CaseChecklistItem")
+                        .WithMany()
+                        .HasForeignKey("CaseChecklistItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OnboardFlow.Api.Modules.Onboarding.Domain.OnboardingCase", "OnboardingCase")
+                        .WithMany()
+                        .HasForeignKey("OnboardingCaseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OnboardFlow.Api.Modules.UsersAndAccess.Domain.User", "Reviewer")
+                        .WithMany()
+                        .HasForeignKey("ReviewerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CaseChecklistItem");
+
+                    b.Navigation("OnboardingCase");
+
+                    b.Navigation("Reviewer");
                 });
 
             modelBuilder.Entity("OnboardFlow.Api.Modules.Checklists.Domain.ChecklistItem", b =>

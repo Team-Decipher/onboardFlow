@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using OnboardFlow.Api.Data;
+using OnboardFlow.Api.Modules.Approvals.DTOs;
+using OnboardFlow.Api.Modules.Approvals.Services;
 using OnboardFlow.Api.Modules.Documents.Application.Abstractions;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 
@@ -124,5 +126,55 @@ public sealed class AuditWriterAdapter : IAuditWriter
 
         _appDb.AuditLogs.Add(entry);
         await _appDb.SaveChangesAsync(ct);
+    }
+}
+
+public sealed class DocumentApprovalRouterAdapter : IDocumentApprovalRouter
+{
+    private readonly IApprovalRoutingService _approvalRoutingService;
+    private readonly IHttpContextAccessor _httpContextAccessor;
+
+    public DocumentApprovalRouterAdapter(
+        IApprovalRoutingService approvalRoutingService,
+        IHttpContextAccessor httpContextAccessor)
+    {
+        _approvalRoutingService = approvalRoutingService;
+        _httpContextAccessor = httpContextAccessor;
+    }
+
+    public async Task<DocumentRoutingOutcome> RouteAfterUploadAsync(
+        Guid caseId,
+        Guid checklistItemId,
+        Guid documentId,
+        Guid documentVersionId,
+        int versionNumber,
+        string fileName,
+        Guid actorId,
+        CancellationToken ct = default)
+    {
+        var user = _httpContextAccessor.HttpContext?.User;
+        var actorName = user?.FindFirstValue(ClaimTypes.Name) ?? user?.FindFirstValue("name");
+        var actorEmail = user?.FindFirstValue(ClaimTypes.Email) ?? user?.FindFirstValue("email");
+        var actorRole = user?.FindFirstValue(ClaimTypes.Role) ?? user?.FindFirstValue("role");
+
+        var result = await _approvalRoutingService.RouteDocumentToReviewerAsync(
+            new RouteDocumentCommand(
+                CaseId: caseId,
+                ChecklistItemId: checklistItemId,
+                DocumentId: documentId,
+                DocumentVersionId: documentVersionId,
+                DocumentVersionNumber: versionNumber,
+                UploadedFileName: fileName,
+                ActorId: actorId,
+                ActorName: actorName,
+                ActorEmail: actorEmail,
+                ActorRole: actorRole),
+            ct);
+
+        return new DocumentRoutingOutcome(
+            result.Routed,
+            string.IsNullOrWhiteSpace(result.Status) ? null : result.Status,
+            result.ApprovalStep?.Id,
+            result.Warning);
     }
 }

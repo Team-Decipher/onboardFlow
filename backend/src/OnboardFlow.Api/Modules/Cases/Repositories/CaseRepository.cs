@@ -25,6 +25,7 @@ public class CaseRepository : ICaseRepository
             .Include(c => c.OwnerUser)
             .Include(c => c.ClientType)
             .Include(c => c.Items)
+                .ThenInclude(i => i.AssignedReviewer)
             .OrderByDescending(c => c.CreatedAtUtc)
             .AsNoTracking()
             .ToListAsync();
@@ -37,6 +38,7 @@ public class CaseRepository : ICaseRepository
             .Include(c => c.OwnerUser)
             .Include(c => c.ClientType)
             .Include(c => c.Items)
+                .ThenInclude(i => i.AssignedReviewer)
             .AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == id);
     }

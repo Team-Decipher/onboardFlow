@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,8 +36,37 @@ public sealed class DocumentReader : IDocumentReader
                     v.ContentType,
                     v.SizeBytes,
                     v.UploadedAt,
-                    v.UploadedBy))
+                    v.UploadedBy,
+                    v.Id))
                 .FirstOrDefault())
             .FirstOrDefaultAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<DocumentMetadataDto>> GetDocumentsForCaseAsync(
+        Guid caseId,
+        CancellationToken ct = default)
+    {
+        var items = await _db.Documents
+            .AsNoTracking()
+            .Where(d => d.CaseId == caseId)
+            .Select(d => d.Versions
+                .OrderByDescending(v => v.VersionNumber)
+                .Select(v => new DocumentMetadataDto(
+                    d.Id,
+                    d.CaseId,
+                    d.ChecklistItemId,
+                    v.VersionNumber,
+                    v.OriginalFileName,
+                    v.ContentType,
+                    v.SizeBytes,
+                    v.UploadedAt,
+                    v.UploadedBy,
+                    v.Id))
+                .FirstOrDefault())
+            .Where(x => x != null)
+            .Cast<DocumentMetadataDto>()
+            .ToListAsync(ct);
+
+        return items;
     }
 }

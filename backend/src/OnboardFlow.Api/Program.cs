@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using OnboardFlow.Api.Data;
 using OnboardFlow.Api.Models;
+using OnboardFlow.Api.Modules.Approvals.Services;
 using OnboardFlow.Api.Modules.Cases.Repositories;
 using OnboardFlow.Api.Modules.Cases.Services;
 using OnboardFlow.Api.Modules.Checklists.Repositories;
@@ -70,6 +71,8 @@ builder.Services.AddScoped<IChecklistItemReader, ChecklistItemReaderAdapter>();
 builder.Services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
 builder.Services.AddScoped<IAuditWriter, AuditWriterAdapter>();
 builder.Services.AddScoped<IDocumentReader, DocumentReader>();
+builder.Services.AddScoped<IApprovalRoutingService, ApprovalRoutingService>();
+builder.Services.AddScoped<IDocumentApprovalRouter, DocumentApprovalRouterAdapter>();
 builder.Services.AddScoped<IDocumentService, DocumentService>();
 builder.Services.AddScoped<HardRequestLimitFilter>();
 

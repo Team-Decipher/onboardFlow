@@ -28,6 +28,7 @@ public sealed class DocumentService : IDocumentService
     private readonly ICurrentUser _currentUser;
     private readonly IAuditWriter _auditWriter;
     private readonly ILogger<DocumentService> _logger;
+    private readonly IDocumentApprovalRouter? _approvalRouter;
 
     public DocumentService(
         DocumentsDbContext db,
@@ -36,7 +37,8 @@ public sealed class DocumentService : IDocumentService
         ICaseAccess caseAccess,
         ICurrentUser currentUser,
         IAuditWriter auditWriter,
-        ILogger<DocumentService> logger)
+        ILogger<DocumentService> logger,
+        IDocumentApprovalRouter? approvalRouter = null)
     {
         _db = db;
         _fileStorage = fileStorage;
@@ -45,6 +47,7 @@ public sealed class DocumentService : IDocumentService
         _currentUser = currentUser;
         _auditWriter = auditWriter;
         _logger = logger;
+        _approvalRouter = approvalRouter;
     }
 
     public async Task<DocumentOperationResult<UploadDocumentResponseDto>> UploadAsync(
@@ -194,6 +197,40 @@ public sealed class DocumentService : IDocumentService
                 "An unexpected error occurred while saving the document.");
         }
 
+        DocumentRoutingOutcome? routingOutcome = null;
+        if (_approvalRouter is not null)
+        {
+            try
+            {
+                routingOutcome = await _approvalRouter.RouteAfterUploadAsync(
+                    command.CaseId,
+                    command.ChecklistItemId,
+                    documentId,
+                    version.Id,
+                    version.VersionNumber,
+                    sanitizedName,
+                    userId.Value,
+                    ct);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Document {DocumentId} uploaded for item {ChecklistItemId}, but automatic routing to reviewer failed.",
+                    documentId,
+                    command.ChecklistItemId);
+                routingOutcome = new DocumentRoutingOutcome(
+                    false,
+                    null,
+                    null,
+                    "Document uploaded, but automatic routing to the assigned reviewer could not be completed.");
+            }
+        }
+
         return DocumentOperationResult<UploadDocumentResponseDto>.Ok(
             StatusCodes.Status201Created,
             new UploadDocumentResponseDto(
@@ -202,7 +239,11 @@ public sealed class DocumentService : IDocumentService
                 sanitizedName,
                 contentType,
                 bytesUploaded,
-                now));
+                now,
+                routingOutcome?.Routed ?? false,
+                routingOutcome?.ItemStatus,
+                routingOutcome?.ApprovalStepId,
+                routingOutcome?.Warning));
     }
 
     public async Task<DocumentOperationResult<IReadOnlyList<CaseDocumentListItemDto>>> ListForCaseAsync(

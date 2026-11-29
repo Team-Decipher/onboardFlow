@@ -33,6 +33,30 @@ export interface OnboardingCaseListResponse {
   counts: CaseCounts;
 }
 
+export interface ApprovalStep {
+  id: string;
+  caseChecklistItemId: string;
+  onboardingCaseId: string;
+  documentId?: string | null;
+  documentVersionId?: string | null;
+  documentVersionNumber: number;
+  reviewerId: string;
+  reviewerName: string;
+  sequenceOrder: number;
+  status: string;
+  dueDate?: string | null;
+  createdAtUtc: string;
+  updatedAtUtc?: string | null;
+}
+
+export interface RouteDocumentResponse {
+  routed: boolean;
+  status: string;
+  approvalStep?: ApprovalStep | null;
+  warning?: string | null;
+  alreadyRouted: boolean;
+}
+
 export interface OnboardingCaseItem {
   id: string;
   documentName: string;
@@ -41,9 +65,17 @@ export interface OnboardingCaseItem {
   status: string; // "Approved" | "In review" | "Needs correction" | "Missing"
   assignedReviewerId?: string | null;
   reviewerName: string;
+  hasAssignedReviewer?: boolean;
   dueDate?: string | null;
   dueDateDisplay: string;
   uploadedFileName?: string | null;
+  documentId?: string | null;
+  documentVersionId?: string | null;
+  isUploaded?: boolean;
+  isRouted?: boolean;
+  isUnrouted?: boolean;
+  routingWarning?: string | null;
+  currentApprovalStep?: ApprovalStep | null;
 }
 
 export interface CaseTimelineEvent {
@@ -111,6 +143,8 @@ export interface OnboardingCaseDetail {
   progressDisplay: string;
   attentionBannerMessage?: string | null;
   attentionBannerSubtitle?: string | null;
+  hasUnroutedDocuments?: boolean;
+  routingWarnings?: string[];
   items: OnboardingCaseItem[];
   timeline: CaseTimelineEvent[];
   activities: CaseActivity[];
