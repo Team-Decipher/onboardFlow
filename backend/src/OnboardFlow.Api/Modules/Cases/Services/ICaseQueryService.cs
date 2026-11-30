@@ -10,4 +10,6 @@ public interface ICaseQueryService
     Task<IReadOnlyList<CaseSummaryDto>> SearchCasesAsync(string? search, string? stage, string? ownerId, string? status);
     Task<CaseFilterOptionsDto> GetFilterOptionsAsync();
     Task<CaseSummaryDto?> GetCaseSummaryByIdAsync(Guid id);
+    Task<CaseDetailDto?> GetCaseDetailByIdAsync(Guid id);
+    Task<CaseDetailDto?> GetCaseDetailByIdOrReferenceAsync(string idOrRef);
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Modules.Cases.DTOs;
 using OnboardFlow.Api.Modules.Cases.Services;
 
@@ -48,17 +49,19 @@ public class CasesController : ControllerBase
 
     /// <summary>
     /// GET /api/cases/{id}
-    /// Retrieves a single case summary by its unique identifier.
+    /// Retrieves full case details by its unique identifier or reference code.
+    /// Authorized for Administrator, Onboarding Manager, and Reviewer roles.
     /// </summary>
-    [HttpGet("{id:guid}")]
-    public async Task<ActionResult<CaseSummaryDto>> GetCaseById(Guid id)
+    [HttpGet("{id}")]
+    [Authorize(Roles = $"{AppRoles.Administrator},{AppRoles.OnboardingManager},Onboarding Manager,{AppRoles.Reviewer}")]
+    public async Task<ActionResult<CaseDetailDto>> GetCaseById(string id)
     {
-        var caseSummary = await _queryService.GetCaseSummaryByIdAsync(id);
-        if (caseSummary == null)
+        var caseDetail = await _queryService.GetCaseDetailByIdOrReferenceAsync(id);
+        if (caseDetail == null)
         {
-            return NotFound(new { message = $"Case with ID '{id}' was not found." });
+            return NotFound(new { message = $"Case with ID or Reference '{id}' was not found." });
         }
 
-        return Ok(caseSummary);
+        return Ok(caseDetail);
     }
 }
