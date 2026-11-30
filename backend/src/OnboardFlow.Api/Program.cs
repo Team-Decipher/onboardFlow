@@ -72,6 +72,7 @@ builder.Services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
 builder.Services.AddScoped<IAuditWriter, AuditWriterAdapter>();
 builder.Services.AddScoped<IDocumentReader, DocumentReader>();
 builder.Services.AddScoped<IApprovalRoutingService, ApprovalRoutingService>();
+builder.Services.AddScoped<IReviewerQueueService, ReviewerQueueService>();
 builder.Services.AddScoped<IDocumentApprovalRouter, DocumentApprovalRouterAdapter>();
 builder.Services.AddScoped<IDocumentService, DocumentService>();
 builder.Services.AddScoped<HardRequestLimitFilter>();

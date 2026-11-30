@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Models;
+using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 using ClientOrganisation = OnboardFlow.Api.Modules.UsersAndAccess.Domain.ClientOrganisation;
@@ -645,6 +646,146 @@ public static class DbSeeder
             }
         }
         await context.SaveChangesAsync();
+
+        // Seed initial ApprovalSteps (US-27 demo queue data) if none exist
+        if (!await context.ApprovalSteps.AnyAsync())
+        {
+            var rowan = await context.Users.FirstOrDefaultAsync(u => u.Email == "rowan.ellis@onboardflow.com");
+            var amara = await context.Users.FirstOrDefaultAsync(u => u.Email == "reviewer@onboardflow.com");
+
+            var seededCases = await context.OnboardingCases
+                .Include(c => c.Items)
+                .Where(c =>
+                    c.ReferenceCode == "ONB-0248"
+                    || c.ReferenceCode == "CASE-2026-0142"
+                    || c.ReferenceCode == "CASE-2026-0144"
+                    || c.ReferenceCode == "CASE-2026-0145"
+                    || c.ReferenceCode == "CASE-2026-0138")
+                .ToListAsync();
+
+            var nowUtc = DateTime.UtcNow;
+            var todayUtc = nowUtc.Date;
+            var seedSteps = new List<ApprovalStep>();
+
+            ApprovalStep BuildStep(
+                OnboardingCase targetCase,
+                OnboardingCaseItem targetItem,
+                User reviewer,
+                ApprovalStepStatus status,
+                DateTime? dueDate,
+                DateTime createdAtUtc,
+                DateTime? reviewedAtUtc = null,
+                string? reviewerTag = null)
+            {
+                targetItem.AssignedReviewerId ??= reviewer.Id;
+                if (!string.IsNullOrWhiteSpace(reviewerTag) && string.IsNullOrWhiteSpace(targetItem.ReviewerName))
+                {
+                    targetItem.ReviewerName = reviewerTag;
+                }
+                if (dueDate.HasValue)
+                {
+                    targetItem.DueDate = dueDate;
+                }
+
+                return new ApprovalStep
+                {
+                    Id = Guid.NewGuid(),
+                    OnboardingCaseId = targetCase.Id,
+                    CaseChecklistItemId = targetItem.Id,
+                    DocumentVersionNumber = 1,
+                    ReviewerId = reviewer.Id,
+                    SequenceOrder = 1,
+                    Status = status,
+                    DueDate = dueDate,
+                    ReviewedAtUtc = reviewedAtUtc,
+                    CreatedAtUtc = createdAtUtc,
+                    UpdatedAtUtc = reviewedAtUtc ?? createdAtUtc
+                };
+            }
+
+            if (rowan is not null)
+            {
+                var ceylonCase = seededCases.FirstOrDefault(c => c.ReferenceCode == "ONB-0248");
+                var signedAgreement = ceylonCase?.Items.FirstOrDefault(i => i.DocumentName == "Signed agreement");
+                if (ceylonCase is not null && signedAgreement is not null)
+                {
+                    seedSteps.Add(BuildStep(
+                        ceylonCase,
+                        signedAgreement,
+                        rowan,
+                        ApprovalStepStatus.Pending,
+                        todayUtc.AddDays(3),
+                        nowUtc.AddDays(-1),
+                        reviewerTag: "Legal"));
+                }
+
+                var aureliaCase = seededCases.FirstOrDefault(c => c.ReferenceCode == "CASE-2026-0142");
+                var aureliaDoc = aureliaCase?.Items.FirstOrDefault(i => i.DocumentName == "Company registration");
+                if (aureliaCase is not null && aureliaDoc is not null)
+                {
+                    seedSteps.Add(BuildStep(
+                        aureliaCase,
+                        aureliaDoc,
+                        rowan,
+                        ApprovalStepStatus.Pending,
+                        todayUtc.AddDays(-3),
+                        nowUtc.AddDays(-5),
+                        reviewerTag: "Legal"));
+                }
+
+                var meridianCase = seededCases.FirstOrDefault(c => c.ReferenceCode == "CASE-2026-0145");
+                var meridianDoc = meridianCase?.Items.FirstOrDefault(i => i.DocumentName == "Financial verification");
+                if (meridianCase is not null && meridianDoc is not null)
+                {
+                    seedSteps.Add(BuildStep(
+                        meridianCase,
+                        meridianDoc,
+                        rowan,
+                        ApprovalStepStatus.Pending,
+                        todayUtc,
+                        nowUtc.AddDays(-2),
+                        reviewerTag: "Finance"));
+                }
+
+                var harborCase = seededCases.FirstOrDefault(c => c.ReferenceCode == "CASE-2026-0138");
+                var harborDoc = harborCase?.Items.FirstOrDefault(i => i.DocumentName == "Company registration");
+                if (harborCase is not null && harborDoc is not null)
+                {
+                    seedSteps.Add(BuildStep(
+                        harborCase,
+                        harborDoc,
+                        rowan,
+                        ApprovalStepStatus.Approved,
+                        todayUtc.AddDays(-1),
+                        nowUtc.AddDays(-4),
+                        reviewedAtUtc: nowUtc.AddHours(-2),
+                        reviewerTag: "Legal"));
+                }
+            }
+
+            if (amara is not null)
+            {
+                var cedarCase = seededCases.FirstOrDefault(c => c.ReferenceCode == "CASE-2026-0144");
+                var cedarDoc = cedarCase?.Items.FirstOrDefault(i => i.DocumentName == "Company registration");
+                if (cedarCase is not null && cedarDoc is not null)
+                {
+                    seedSteps.Add(BuildStep(
+                        cedarCase,
+                        cedarDoc,
+                        amara,
+                        ApprovalStepStatus.Pending,
+                        todayUtc.AddDays(2),
+                        nowUtc.AddDays(-1),
+                        reviewerTag: "Legal"));
+                }
+            }
+
+            if (seedSteps.Count > 0)
+            {
+                context.ApprovalSteps.AddRange(seedSteps);
+                await context.SaveChangesAsync();
+            }
+        }
     }
 }
 

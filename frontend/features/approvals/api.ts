@@ -1,22 +1,87 @@
 import { RouteDocumentResponse } from "@/features/onboarding/types/onboarding.types";
+import { ReviewerQueueResponse, ReviewTaskDetail } from "./types";
+
+const getApiUrl = () => process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+
+function buildAuthHeaders(): HeadersInit {
+  const token =
+    typeof window !== "undefined" ? localStorage.getItem("onboardflow_token") : null;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export interface ApiResult<T> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  message?: string;
+}
 
 export async function routeChecklistItemToReviewer(
   caseId: string,
   itemId: string
 ): Promise<{ ok: boolean; data: RouteDocumentResponse | null }> {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
-  const token =
-    typeof window !== "undefined" ? localStorage.getItem("onboardflow_token") : null;
-  const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
-
   const res = await fetch(
-    `${apiUrl}/api/cases/${encodeURIComponent(caseId)}/items/${encodeURIComponent(itemId)}/route`,
+    `${getApiUrl()}/api/cases/${encodeURIComponent(caseId)}/items/${encodeURIComponent(itemId)}/route`,
     {
       method: "POST",
-      headers,
+      headers: buildAuthHeaders(),
     }
   );
 
   const data = (await res.json().catch(() => null)) as RouteDocumentResponse | null;
   return { ok: res.ok, data };
+}
+
+export async function getMyReviewQueue(params?: {
+  search?: string;
+  dueDate?: string;
+  overdueOnly?: boolean;
+}): Promise<ApiResult<ReviewerQueueResponse>> {
+  const query = new URLSearchParams();
+  if (params?.search?.trim()) {
+    query.set("search", params.search.trim());
+  }
+  if (params?.dueDate && params.dueDate !== "all") {
+    query.set("dueDate", params.dueDate);
+  }
+  if (params?.overdueOnly) {
+    query.set("overdueOnly", "true");
+  }
+
+  const qs = query.toString();
+  const res = await fetch(
+    `${getApiUrl()}/api/approvals/my-queue${qs ? `?${qs}` : ""}`,
+    {
+      method: "GET",
+      headers: buildAuthHeaders(),
+    }
+  );
+
+  const payload = await res.json().catch(() => null);
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as ReviewerQueueResponse) : null,
+    message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
+  };
+}
+
+export async function getReviewTaskDetail(
+  approvalStepId: string
+): Promise<ApiResult<ReviewTaskDetail>> {
+  const res = await fetch(
+    `${getApiUrl()}/api/approvals/my-queue/${encodeURIComponent(approvalStepId)}`,
+    {
+      method: "GET",
+      headers: buildAuthHeaders(),
+    }
+  );
+
+  const payload = await res.json().catch(() => null);
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as ReviewTaskDetail) : null,
+    message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
+  };
 }

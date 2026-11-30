@@ -12,6 +12,7 @@ export function middleware(request: NextRequest) {
     pathname.startsWith('/dashboard') ||
     pathname.startsWith('/manager') ||
     pathname.startsWith('/onboarding-cases') ||
+    pathname.startsWith('/review-queue') ||
     pathname.startsWith('/reviewer') ||
     pathname.startsWith('/client');
 
@@ -44,6 +45,8 @@ export const config = {
     '/dashboard/:path*',
     '/manager/:path*',
     '/onboarding-cases/:path*',
+    '/review-queue',
+    '/review-queue/:path*',
     '/reviewer/:path*',
     '/client/:path*',
     '/login',
