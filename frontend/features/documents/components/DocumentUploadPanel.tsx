@@ -1,8 +1,13 @@
 "use client";
 
 import React, { useRef, useState } from "react";
+import {
+  ALLOWED_FILE_INPUT_ACCEPT,
+  ALLOWED_FILE_TYPE_LABELS,
+  validateClientSelectedFile,
+} from "../allowedFileTypes";
 import { uploadDocumentWithProgress } from "../api";
-import { UploadDocumentResponse } from "../types";
+import { DocumentUploadError, UploadDocumentResponse } from "../types";
 
 type UploadState = "empty" | "selected" | "uploading" | "success" | "error";
 
@@ -30,6 +35,7 @@ export function DocumentUploadPanel({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [progress, setProgress] = useState<number>(0);
   const [errorMessage, setErrorMessage] = useState<string>("");
+  const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [uploadedDoc, setUploadedDoc] = useState<UploadDocumentResponse | null>(
     null
   );
@@ -37,7 +43,22 @@ export function DocumentUploadPanel({
 
   const handleFileChosen = (file: File | null) => {
     if (!file) return;
+    const clientValidation = validateClientSelectedFile(file);
+    if (!clientValidation.valid) {
+      setSelectedFile(null);
+      setUploadedDoc(null);
+      setProgress(0);
+      setErrorCode("unsupported_file_type");
+      setErrorMessage(clientValidation.message);
+      setState("error");
+      if (inputRef.current) {
+        inputRef.current.value = "";
+      }
+      return;
+    }
+
     setSelectedFile(file);
+    setErrorCode(undefined);
     setErrorMessage("");
     setUploadedDoc(null);
     setProgress(0);
@@ -54,7 +75,9 @@ export function DocumentUploadPanel({
   const handleUpload = async () => {
     if (!selectedFile) return;
     setState("uploading");
+    setErrorCode(undefined);
     setErrorMessage("");
+    setUploadedDoc(null);
     setProgress(0);
 
     try {
@@ -73,6 +96,8 @@ export function DocumentUploadPanel({
         err instanceof Error
           ? err.message
           : "Upload failed. Please try again.";
+      setUploadedDoc(null);
+      setErrorCode(err instanceof DocumentUploadError ? err.code : undefined);
       setErrorMessage(msg);
       setState("error");
     }
@@ -80,6 +105,7 @@ export function DocumentUploadPanel({
 
   const handleReset = () => {
     setSelectedFile(null);
+    setErrorCode(undefined);
     setErrorMessage("");
     setUploadedDoc(null);
     setProgress(0);
@@ -100,6 +126,9 @@ export function DocumentUploadPanel({
         </h2>
         <p className="text-xs text-slate-400 mt-1">
           Files are encrypted in transit and stored in private storage.
+        </p>
+        <p className="text-xs text-cyan-300/90 mt-1 font-medium">
+          Allowed formats: {ALLOWED_FILE_TYPE_LABELS}
         </p>
       </div>
 
@@ -122,6 +151,7 @@ export function DocumentUploadPanel({
         <input
           ref={inputRef}
           type="file"
+          accept={ALLOWED_FILE_INPUT_ACCEPT}
           aria-label="Choose file"
           className="hidden"
           onChange={(e) => handleFileChosen(e.target.files?.[0] ?? null)}
@@ -130,7 +160,7 @@ export function DocumentUploadPanel({
           Drag and drop your file here
         </p>
         <p className="text-xs text-slate-400 mt-1 mb-4">
-          or select a file from your device
+          or select a file from your device ({ALLOWED_FILE_TYPE_LABELS})
         </p>
         <button
           type="button"
@@ -189,13 +219,23 @@ export function DocumentUploadPanel({
           className="mt-4 rounded-xl bg-red-950/60 border border-red-700/60 px-4 py-3 text-xs text-red-200 flex items-center justify-between gap-3"
         >
           <span>{errorMessage}</span>
-          <button
-            type="button"
-            onClick={handleUpload}
-            className="px-3 py-1.5 rounded-lg bg-red-800/70 hover:bg-red-700 text-white font-semibold shrink-0"
-          >
-            Retry
-          </button>
+          {selectedFile && errorCode !== "unsupported_file_type" ? (
+            <button
+              type="button"
+              onClick={handleUpload}
+              className="px-3 py-1.5 rounded-lg bg-red-800/70 hover:bg-red-700 text-white font-semibold shrink-0"
+            >
+              Retry
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleReset}
+              className="px-3 py-1.5 rounded-lg bg-red-800/70 hover:bg-red-700 text-white font-semibold shrink-0"
+            >
+              Choose another file
+            </button>
+          )}
         </div>
       )}
 

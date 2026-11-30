@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
+import { ALLOWED_FILE_TYPE_LABELS } from "@/features/documents/allowedFileTypes";
 import { listCaseDocuments } from "@/features/documents/api";
 import { CaseDocumentListItem } from "@/features/documents/types";
 
@@ -103,6 +104,7 @@ export default function ClientDocumentsPage() {
               </h1>
               <p className="text-sm text-slate-600 mt-1">
                 Upload required documents for your active onboarding checklist.
+                Allowed formats: {ALLOWED_FILE_TYPE_LABELS}.
               </p>
             </div>
             {cases.length > 1 && (
