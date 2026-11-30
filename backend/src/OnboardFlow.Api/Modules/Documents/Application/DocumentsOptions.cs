@@ -10,6 +10,12 @@ public sealed class DocumentsOptions
     public const string SectionName = "Documents";
 
     /// <summary>
+    /// Maximum allowed uploaded document size in bytes (default 15 MB).
+    /// </summary>
+    [Range(1, long.MaxValue, ErrorMessage = "Documents:MaxFileSizeBytes must be greater than 0.")]
+    public long MaxFileSizeBytes { get; set; } = 15_728_640;
+
+    /// <summary>
     /// Hard request-size ceiling for the upload endpoint (default 50 MB).
     /// </summary>
     [Range(1, long.MaxValue, ErrorMessage = "Documents:HardRequestLimitBytes must be greater than 0.")]

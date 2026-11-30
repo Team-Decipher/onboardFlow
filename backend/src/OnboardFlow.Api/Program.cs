@@ -64,7 +64,11 @@ builder.Services.AddSingleton(sp =>
 });
 
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddScoped<IFileValidator, FileTypeValidator>();
+builder.Services.AddScoped<FileSizeValidator>();
+builder.Services.AddScoped<FileTypeValidator>();
+builder.Services.AddScoped<IFileValidator>(sp => new CompositeFileValidator(
+    sp.GetRequiredService<FileSizeValidator>(),
+    sp.GetRequiredService<FileTypeValidator>()));
 builder.Services.AddScoped<IFileStorage, AzureBlobFileStorage>();
 builder.Services.AddScoped<ICaseAccess, CaseAccessAdapter>();
 builder.Services.AddScoped<IChecklistItemReader, ChecklistItemReaderAdapter>();
