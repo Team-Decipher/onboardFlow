@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 
@@ -10,5 +11,8 @@ public interface ICaseRepository
 {
     Task<IReadOnlyList<OnboardingCase>> GetCasesAsync();
     Task<OnboardingCase?> GetCaseByIdAsync(Guid id);
+    Task<OnboardingCase?> GetCaseByIdOrReferenceAsync(string idOrRef);
     Task<IReadOnlyList<User>> GetCaseOwnersAsync();
+    Task<IReadOnlyList<ApprovalStep>> GetApprovalStepsForCaseAsync(Guid caseId);
+    Task<IReadOnlyList<AuditEntry>> GetAuditLogsForCaseAsync(Guid caseId, string referenceCode);
 }
