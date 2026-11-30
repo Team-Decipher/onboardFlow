@@ -27,4 +27,10 @@ public interface IDocumentReader
 {
     Task<DocumentMetadataDto?> GetDocumentForItemAsync(Guid caseId, Guid checklistItemId, CancellationToken ct = default);
     Task<IReadOnlyList<DocumentMetadataDto>> GetDocumentsForCaseAsync(Guid caseId, CancellationToken ct = default);
+    Task<IReadOnlyDictionary<Guid, DocumentMetadataDto>> GetDocumentsByIdsAsync(
+        IEnumerable<Guid> documentIds,
+        CancellationToken ct = default);
+    Task<IReadOnlyDictionary<Guid, DocumentMetadataDto>> GetDocumentVersionsByIdsAsync(
+        IEnumerable<Guid> versionIds,
+        CancellationToken ct = default);
 }
