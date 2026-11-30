@@ -93,11 +93,9 @@ services:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     volumes:
       - ./frontend:/app
-      - frontend_next:/app/.next
     mem_limit: 1500m
 
 volumes:
   pgdata:
   azurite:
   nuget:
-  frontend_next:
