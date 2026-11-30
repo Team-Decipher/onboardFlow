@@ -1,4 +1,7 @@
-import { ALLOWED_FILE_TYPE_LABELS } from "./allowedFileTypes";
+import {
+  ALLOWED_FILE_TYPE_LABELS,
+  MAX_UPLOAD_FILE_SIZE_LABEL,
+} from "./allowedFileTypes";
 import {
   CaseDocumentListItem,
   DocumentUploadError,
@@ -23,8 +26,16 @@ export function mapDocumentErrorMessage(
       return "The selected file is empty.";
     case "file_missing":
       return "Please select a file to upload.";
+    case "file_too_large":
+      return (
+        serverDetail ||
+        `File size exceeds the maximum allowed limit of ${MAX_UPLOAD_FILE_SIZE_LABEL}.`
+      );
     case "request_too_large":
-      return "This file is too large to upload.";
+      return (
+        serverDetail ||
+        `This file is too large to upload. Maximum allowed file size is ${MAX_UPLOAD_FILE_SIZE_LABEL}.`
+      );
     case "document_exists":
       return "A document was already uploaded for this item.";
     case "unsupported_file_type":
@@ -36,7 +47,10 @@ export function mapDocumentErrorMessage(
       return serverDetail || "The selected file was rejected by the server.";
     default:
       if (status === 413) {
-        return "This file is too large to upload.";
+        return (
+          serverDetail ||
+          `This file is too large to upload. Maximum allowed file size is ${MAX_UPLOAD_FILE_SIZE_LABEL}.`
+        );
       }
       if (status === 401 || status === 403) {
         return "You do not have permission to upload to this case.";

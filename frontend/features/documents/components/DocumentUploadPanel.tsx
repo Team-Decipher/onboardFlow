@@ -4,6 +4,7 @@ import React, { useRef, useState } from "react";
 import {
   ALLOWED_FILE_INPUT_ACCEPT,
   ALLOWED_FILE_TYPE_LABELS,
+  MAX_UPLOAD_FILE_SIZE_LABEL,
   validateClientSelectedFile,
 } from "../allowedFileTypes";
 import { uploadDocumentWithProgress } from "../api";
@@ -48,7 +49,7 @@ export function DocumentUploadPanel({
       setSelectedFile(null);
       setUploadedDoc(null);
       setProgress(0);
-      setErrorCode("unsupported_file_type");
+      setErrorCode(clientValidation.code);
       setErrorMessage(clientValidation.message);
       setState("error");
       if (inputRef.current) {
@@ -128,7 +129,8 @@ export function DocumentUploadPanel({
           Files are encrypted in transit and stored in private storage.
         </p>
         <p className="text-xs text-cyan-300/90 mt-1 font-medium">
-          Allowed formats: {ALLOWED_FILE_TYPE_LABELS}
+          Allowed formats: {ALLOWED_FILE_TYPE_LABELS} &middot; Max size:{" "}
+          {MAX_UPLOAD_FILE_SIZE_LABEL}
         </p>
       </div>
 
@@ -219,7 +221,9 @@ export function DocumentUploadPanel({
           className="mt-4 rounded-xl bg-red-950/60 border border-red-700/60 px-4 py-3 text-xs text-red-200 flex items-center justify-between gap-3"
         >
           <span>{errorMessage}</span>
-          {selectedFile && errorCode !== "unsupported_file_type" ? (
+          {selectedFile &&
+          errorCode !== "unsupported_file_type" &&
+          errorCode !== "file_too_large" ? (
             <button
               type="button"
               onClick={handleUpload}
