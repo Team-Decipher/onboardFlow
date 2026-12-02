@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OnboardFlow.Api.Data;
+using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 
@@ -24,6 +25,7 @@ public class CaseRepository : ICaseRepository
             .Include(c => c.ClientOrganisation)
             .Include(c => c.OwnerUser)
             .Include(c => c.ClientType)
+                .ThenInclude(t => t!.DefaultChecklistTemplate)
             .Include(c => c.Items)
                 .ThenInclude(i => i.AssignedReviewer)
             .OrderByDescending(c => c.CreatedAtUtc)
@@ -37,10 +39,47 @@ public class CaseRepository : ICaseRepository
             .Include(c => c.ClientOrganisation)
             .Include(c => c.OwnerUser)
             .Include(c => c.ClientType)
+                .ThenInclude(t => t!.DefaultChecklistTemplate)
             .Include(c => c.Items)
                 .ThenInclude(i => i.AssignedReviewer)
             .AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == id);
+    }
+
+    public async Task<OnboardingCase?> GetCaseByIdOrReferenceAsync(string idOrRef)
+    {
+        if (string.IsNullOrWhiteSpace(idOrRef))
+            return null;
+
+        var query = _context.OnboardingCases
+            .Include(c => c.ClientOrganisation)
+            .Include(c => c.OwnerUser)
+            .Include(c => c.ClientType)
+                .ThenInclude(t => t!.DefaultChecklistTemplate)
+            .Include(c => c.Items)
+                .ThenInclude(i => i.AssignedReviewer)
+            .AsNoTracking();
+
+        if (Guid.TryParse(idOrRef, out var guid))
+        {
+            var match = await query.FirstOrDefaultAsync(c => c.Id == guid);
+            if (match != null) return match;
+        }
+
+        var normalized = idOrRef.Trim();
+        var byRef = await query
+            .Where(c => c.ReferenceCode == normalized || c.ReferenceCode.ToLower() == normalized.ToLower())
+            .OrderByDescending(c => c.CreatedAtUtc)
+            .ThenBy(c => c.Id)
+            .FirstOrDefaultAsync();
+        if (byRef != null) return byRef;
+
+        return await query
+            .Where(c => c.ClientOrganisation != null &&
+                (c.ClientOrganisation.Name == normalized || c.ClientOrganisation.Name.ToLower() == normalized.ToLower()))
+            .OrderByDescending(c => c.CreatedAtUtc)
+            .ThenBy(c => c.Id)
+            .FirstOrDefaultAsync();
     }
 
     public async Task<IReadOnlyList<User>> GetCaseOwnersAsync()
@@ -54,6 +93,29 @@ public class CaseRepository : ICaseRepository
             .Where(u => ownerIds.Contains(u.Id))
             .OrderBy(u => u.FullName)
             .AsNoTracking()
+            .ToListAsync();
+    }
+
+    public async Task<IReadOnlyList<ApprovalStep>> GetApprovalStepsForCaseAsync(Guid caseId)
+    {
+        return await _context.ApprovalSteps
+            .Include(s => s.Reviewer)
+            .Where(s => s.OnboardingCaseId == caseId)
+            .OrderBy(s => s.SequenceOrder)
+            .AsNoTracking()
+            .ToListAsync();
+    }
+
+    public async Task<IReadOnlyList<AuditEntry>> GetAuditLogsForCaseAsync(Guid caseId, string referenceCode)
+    {
+        var caseIdStr = caseId.ToString();
+        return await _context.AuditLogs
+            .AsNoTracking()
+            .Where(a => a.RelatedCaseId == caseId ||
+                        (a.TargetEntity == "OnboardingCase" && a.TargetId == caseIdStr) ||
+                        (!string.IsNullOrEmpty(referenceCode) && a.Details.Contains(referenceCode)))
+            .OrderByDescending(a => a.TimestampUtc)
+            .Take(10)
             .ToListAsync();
     }
 }

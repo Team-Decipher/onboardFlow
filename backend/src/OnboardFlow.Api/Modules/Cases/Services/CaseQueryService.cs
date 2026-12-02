@@ -110,6 +110,177 @@ public class CaseQueryService : ICaseQueryService
         return onboardingCase == null ? null : MapToDto(onboardingCase);
     }
 
+    public async Task<CaseDetailDto?> GetCaseDetailByIdAsync(Guid id)
+    {
+        var onboardingCase = await _repository.GetCaseByIdAsync(id);
+        if (onboardingCase == null)
+            return null;
+
+        return await MapToDetailDtoAsync(onboardingCase);
+    }
+
+    public async Task<CaseDetailDto?> GetCaseDetailByIdOrReferenceAsync(string idOrRef)
+    {
+        var onboardingCase = await _repository.GetCaseByIdOrReferenceAsync(idOrRef);
+        if (onboardingCase == null)
+            return null;
+
+        return await MapToDetailDtoAsync(onboardingCase);
+    }
+
+    private async Task<CaseDetailDto> MapToDetailDtoAsync(OnboardingCase c)
+    {
+        var stage = DetermineStage(c);
+        var normalizedStatus = DetermineStatus(c);
+
+        var clientCode = !string.IsNullOrWhiteSpace(c.ClientOrganisation?.RegistrationNumber)
+            ? c.ClientOrganisation.RegistrationNumber
+            : $"CL-{Math.Abs(c.ClientOrganisationId.GetHashCode()) % 9000 + 1000}";
+
+        var templateName = c.ClientType?.DefaultChecklistTemplate != null
+            ? $"{c.ClientType.DefaultChecklistTemplate.Name} {c.ClientType.DefaultChecklistTemplate.Version}".Trim()
+            : (c.ClientType != null ? $"{c.ClientType.Name} onboarding" : "Default checklist");
+
+        var checklistItems = new List<CaseDetailChecklistItemDto>();
+
+        if (c.Items != null && c.Items.Count > 0)
+        {
+            foreach (var item in c.Items.OrderBy(i => i.OrderIndex))
+            {
+                var dueDate = item.DueDate ?? c.TargetCompletionDate;
+                var reviewerName = item.AssignedReviewer?.FullName ?? item.ReviewerName ?? "Unassigned";
+
+                var mappedStatus = item.Status switch
+                {
+                    "Approved" => "Approved",
+                    "In review" or "InReview" or "Pending review" or "Pending" => "Pending review",
+                    "Needs correction" or "NeedsCorrection" or "Rejected" => "Rejected",
+                    _ => "Not submitted"
+                };
+
+                checklistItems.Add(new CaseDetailChecklistItemDto
+                {
+                    Id = item.Id,
+                    DocumentName = item.DocumentName,
+                    RequirementType = item.IsRequired ? "Required" : "Optional",
+                    IsRequired = item.IsRequired,
+                    AssignedReviewer = reviewerName,
+                    AssignedReviewerId = item.AssignedReviewerId,
+                    DueDate = dueDate,
+                    DueDateDisplay = dueDate.ToString("dd MMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
+                    Status = mappedStatus
+                });
+            }
+        }
+
+        var requiredApproved = checklistItems.Count(i => i.IsRequired && i.Status == "Approved");
+        var requiredTotal = checklistItems.Count(i => i.IsRequired);
+        var progressPct = requiredTotal > 0 ? (int)Math.Round((double)requiredApproved / requiredTotal * 100) : 0;
+
+        // Fetch real approval steps (empty list if none exist)
+        var dbSteps = await _repository.GetApprovalStepsForCaseAsync(c.Id);
+        var approvalSteps = new List<CaseDetailApprovalStepDto>();
+
+        if (dbSteps.Any())
+        {
+            foreach (var step in dbSteps.OrderBy(s => s.SequenceOrder))
+            {
+                var stepName = step.SequenceOrder switch
+                {
+                    1 => "Legal Review",
+                    2 => "Finance Review",
+                    3 => "Final Approval",
+                    _ => $"Step {step.SequenceOrder}"
+                };
+
+                var stepStatus = step.Status switch
+                {
+                    Modules.Approvals.Domain.ApprovalStepStatus.Approved => "Approved",
+                    Modules.Approvals.Domain.ApprovalStepStatus.Pending => "Pending review",
+                    _ => "Awaiting prior step"
+                };
+
+                approvalSteps.Add(new CaseDetailApprovalStepDto
+                {
+                    Id = step.Id,
+                    Step = stepName,
+                    Reviewer = step.Reviewer?.FullName ?? "Unassigned",
+                    ReviewerId = step.ReviewerId,
+                    DueDate = step.DueDate,
+                    DueDateDisplay = step.DueDate?.ToString("dd MMM yyyy", System.Globalization.CultureInfo.InvariantCulture) ?? "—",
+                    Status = stepStatus
+                });
+            }
+        }
+
+        // Fetch real audit log timeline events (empty list if none exist)
+        var dbAudits = await _repository.GetAuditLogsForCaseAsync(c.Id, c.ReferenceCode);
+        var timelineEvents = new List<CaseDetailTimelineEventDto>();
+
+        if (dbAudits.Any())
+        {
+            foreach (var a in dbAudits.OrderByDescending(a => a.TimestampUtc))
+            {
+                timelineEvents.Add(new CaseDetailTimelineEventDto
+                {
+                    Id = a.Id,
+                    DateDisplay = a.TimestampUtc.ToString("dd MMM · HH:mm · yyyy", System.Globalization.CultureInfo.InvariantCulture),
+                    Title = a.Action.Replace("_", " ").ToLowerInvariant(),
+                    Description = $"{a.ActorName ?? a.User ?? "System"} · {a.Details}",
+                    Status = "Completed",
+                    TimestampUtc = a.TimestampUtc
+                });
+            }
+        }
+
+        string? bannerMsg = null;
+        string? bannerSub = null;
+        var rejectedItems = checklistItems.Where(i => i.IsRequired && i.Status == "Rejected").ToList();
+        var overdueItems = checklistItems.Where(i =>
+            i.IsRequired &&
+            i.Status == "Pending review" &&
+            i.DueDate.HasValue &&
+            i.DueDate.Value.Date < DateTime.UtcNow.Date).ToList();
+
+        if (rejectedItems.Any() && overdueItems.Any())
+        {
+            bannerMsg = "Blocked and overdue work";
+            bannerSub = $"{rejectedItems[0].DocumentName} needs a client correction. {overdueItems[0].DocumentName} review is overdue (due {overdueItems[0].DueDateDisplay}). Required documents must be approved for automatic completion; optional documents do not block completion.";
+        }
+        else if (rejectedItems.Any())
+        {
+            bannerMsg = "Blocked work";
+            bannerSub = $"{rejectedItems[0].DocumentName} needs a client correction before onboarding can complete. Required documents must be approved for automatic completion.";
+        }
+        else if (overdueItems.Any())
+        {
+            bannerMsg = "Overdue work";
+            bannerSub = $"{overdueItems[0].DocumentName} review is overdue (due {overdueItems[0].DueDateDisplay}). Required documents must be approved for automatic completion.";
+        }
+
+        return new CaseDetailDto
+        {
+            Id = c.Id,
+            CaseReference = c.ReferenceCode,
+            ClientCode = clientCode,
+            ClientOrganisationName = c.ClientOrganisation?.Name ?? "Unknown Organisation",
+            ClientTypeName = c.ClientType?.Name ?? "Standard",
+            ChecklistTemplateName = templateName,
+            CaseOwnerName = c.OwnerUser?.FullName ?? "Unassigned",
+            StartDate = c.CreatedAtUtc,
+            Stage = stage,
+            Status = normalizedStatus,
+            ProgressPercentage = progressPct,
+            RequiredApprovedCount = requiredApproved,
+            RequiredTotalCount = requiredTotal,
+            AttentionBannerMessage = bannerMsg,
+            AttentionBannerSubtitle = bannerSub,
+            ChecklistItems = checklistItems,
+            ApprovalSteps = approvalSteps,
+            TimelineEvents = timelineEvents
+        };
+    }
+
     private static CaseSummaryDto MapToDto(OnboardingCase c)
     {
         var stage = DetermineStage(c);
