@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel.DataAnnotations;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
 
 namespace OnboardFlow.Api.Modules.Approvals.DTOs;
@@ -38,4 +39,46 @@ public sealed class RejectDocumentResult
     public string? Message { get; init; }
     public string[] Errors { get; init; } = Array.Empty<string>();
     public RejectDocumentResponseDto? Data { get; init; }
+}
+
+public sealed class ApproveStepRequestDto
+{
+    [StringLength(2000)]
+    public string? Comment { get; set; }
+}
+
+public sealed class ApproveStepResponseDto
+{
+    public Guid ApprovalStepId { get; set; }
+    public Guid ChecklistItemId { get; set; }
+    public Guid OnboardingCaseId { get; set; }
+    public string StepStatus { get; set; } = string.Empty;
+    public string ChecklistItemStatus { get; set; } = string.Empty;
+    public Guid ApprovedByUserId { get; set; }
+    public DateTime ApprovedAtUtc { get; set; }
+    public string? Comment { get; set; }
+    public string Message { get; set; } = string.Empty;
+}
+
+public enum ApproveStepOutcome
+{
+    Approved = 0,
+    NotFound = 1,
+    Forbidden = 2,
+    Conflict = 3
+}
+
+public sealed record ApproveStepCommand(
+    Guid ApprovalStepId,
+    Guid ReviewerUserId,
+    string? Comment = null,
+    string? ActorName = null,
+    string? ActorEmail = null,
+    string? ActorRole = null);
+
+public sealed class ApproveStepResult
+{
+    public ApproveStepOutcome Outcome { get; init; }
+    public string Message { get; init; } = string.Empty;
+    public ApproveStepResponseDto? Response { get; init; }
 }

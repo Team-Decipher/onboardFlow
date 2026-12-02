@@ -31,6 +31,7 @@ public class ApprovalStep
     public DateTime? DueDate { get; set; }
 
     public string? DecisionComment { get; set; }
+    public Guid? ApprovedByUserId { get; set; }
     public DateTime? ReviewedAtUtc { get; set; }
 
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;

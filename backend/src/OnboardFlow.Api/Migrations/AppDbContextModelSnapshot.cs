@@ -304,6 +304,9 @@ namespace OnboardFlow.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ApprovedByUserId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("CaseChecklistItemId")
                         .HasColumnType("uuid");
 
@@ -351,6 +354,8 @@ namespace OnboardFlow.Api.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ApprovedByUserId");
 
                     b.HasIndex("CaseChecklistItemId");
 
@@ -682,6 +687,11 @@ namespace OnboardFlow.Api.Migrations
 
             modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalStep", b =>
                 {
+                    b.HasOne("OnboardFlow.Api.Modules.UsersAndAccess.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("ApprovedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("OnboardFlow.Api.Modules.Onboarding.Domain.OnboardingCaseItem", "CaseChecklistItem")
                         .WithMany()
                         .HasForeignKey("CaseChecklistItemId")

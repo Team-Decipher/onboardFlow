@@ -67,3 +67,15 @@ export interface RejectDocumentResponse {
   rejectedByName: string;
   rejectedAtUtc: string;
 }
+
+export interface ApproveStepResponse {
+  approvalStepId: string;
+  checklistItemId: string;
+  onboardingCaseId: string;
+  stepStatus: string;
+  checklistItemStatus: string;
+  approvedByUserId: string;
+  approvedAtUtc: string;
+  comment?: string | null;
+  message: string;
+}
