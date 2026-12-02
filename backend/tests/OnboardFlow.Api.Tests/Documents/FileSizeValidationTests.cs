@@ -94,10 +94,14 @@ public class FileSizeValidationTests
     [Fact]
     public void AppSettings_ConfiguresMaxFileSizeBytesAs15Mb()
     {
-        var appSettingsPath = Path.GetFullPath(Path.Combine(
+        var outputAppSettingsPath = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        var sourceAppSettingsPath = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory,
             "..", "..", "..", "..", "..",
             "src", "OnboardFlow.Api", "appsettings.json"));
+        var appSettingsPath = File.Exists(outputAppSettingsPath)
+            ? outputAppSettingsPath
+            : sourceAppSettingsPath;
 
         Assert.True(File.Exists(appSettingsPath), $"Expected appsettings.json at {appSettingsPath}");
 

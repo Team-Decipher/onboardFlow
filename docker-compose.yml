@@ -44,6 +44,7 @@ services:
     environment:
       HOME: /tmp
       DOTNET_CLI_HOME: /tmp
+      DOTNET_ARTIFACTS_PATH: /dotnet-artifacts
       ASPNETCORE_ENVIRONMENT: Development
       DOTNET_WATCH_SUPPRESS_LAUNCH_BROWSER: "1"
       DOTNET_WATCH_RESTART_ON_RUDE_EDIT: "1"
@@ -70,6 +71,7 @@ services:
     volumes:
       - ./backend:/app
       - nuget:/nuget
+      - backend_artifacts:/dotnet-artifacts
     mem_limit: 1500m
 
   frontend:
@@ -93,9 +95,12 @@ services:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     volumes:
       - ./frontend:/app
+      - frontend_next:/app/.next
     mem_limit: 1500m
 
 volumes:
   pgdata:
   azurite:
   nuget:
+  backend_artifacts:
+  frontend_next:
