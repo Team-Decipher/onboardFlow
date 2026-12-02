@@ -65,6 +65,9 @@ public sealed class ReviewTaskDetailDto
     public DateTime? DueDate { get; set; }
     public bool IsOverdue { get; set; }
     public string Status { get; set; } = "In review";
+    public string ChecklistItemStatus { get; set; } = "In review";
+    public string? DecisionComment { get; set; }
+    public DateTime? ReviewedAtUtc { get; set; }
     public string ChecklistInstructions { get; set; } = string.Empty;
 }
 

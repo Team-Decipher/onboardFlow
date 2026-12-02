@@ -1,5 +1,9 @@
 import { RouteDocumentResponse } from "@/features/onboarding/types/onboarding.types";
-import { ReviewerQueueResponse, ReviewTaskDetail } from "./types";
+import {
+  RejectDocumentResponse,
+  ReviewerQueueResponse,
+  ReviewTaskDetail,
+} from "./types";
 
 const getApiUrl = () => process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -82,6 +86,35 @@ export async function getReviewTaskDetail(
     ok: res.ok,
     status: res.status,
     data: res.ok ? (payload as ReviewTaskDetail) : null,
+    message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
+  };
+}
+
+export async function rejectReviewTask(
+  targetId: string,
+  rejectionComment: string,
+  approvalStepId?: string
+): Promise<ApiResult<RejectDocumentResponse>> {
+  const res = await fetch(
+    `${getApiUrl()}/api/reviews/${encodeURIComponent(targetId)}/reject`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...buildAuthHeaders(),
+      },
+      body: JSON.stringify({
+        rejectionComment,
+        ...(approvalStepId ? { approvalStepId } : {}),
+      }),
+    }
+  );
+
+  const payload = await res.json().catch(() => null);
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as RejectDocumentResponse) : null,
     message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
   };
 }
