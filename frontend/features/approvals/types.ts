@@ -51,5 +51,19 @@ export interface ReviewTaskDetail {
   dueDate?: string | null;
   isOverdue: boolean;
   status: string;
+  checklistItemStatus?: string;
   checklistInstructions: string;
+}
+
+export interface RejectDocumentResponse {
+  approvalStepId: string;
+  documentId?: string | null;
+  caseId: string;
+  checklistItemId: string;
+  stepStatus: string;
+  checklistItemStatus: string;
+  rejectionComment: string;
+  rejectedById: string;
+  rejectedByName: string;
+  rejectedAtUtc: string;
 }

@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
 import { StatusBadge } from "@/features/onboarding/components/StatusBadge";
@@ -19,6 +19,7 @@ const STALE_TASK_FALLBACK =
 
 function ReviewDocumentDetailContent() {
   const params = useParams<{ approvalStepId: string }>();
+  const router = useRouter();
   const approvalStepId = params?.approvalStepId;
 
   const [task, setTask] = useState<ReviewTaskDetail | null>(null);
@@ -267,8 +268,33 @@ function ReviewDocumentDetailContent() {
                     >
                       Return for correction
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const stepId = approvalStepId ?? "";
+                        const trimmed = reviewComment.trim();
+                        if (typeof window !== "undefined" && stepId) {
+                          if (trimmed) {
+                            sessionStorage.setItem(
+                              `onboardflow_reject_draft_${stepId}`,
+                              trimmed
+                            );
+                          } else {
+                            sessionStorage.removeItem(
+                              `onboardflow_reject_draft_${stepId}`
+                            );
+                          }
+                        }
+                        router.push(
+                          `/review-queue/${encodeURIComponent(stepId)}/reject`
+                        );
+                      }}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#b9382c] hover:bg-[#a12f24] text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Reject document
+                    </button>
                     <p className="text-[11px] text-slate-400 text-center">
-                      Decision actions connect to US-28 (Approve) and US-29 (Return for correction).
+                      Decision actions connect to US-28 (Approve) and US-29 (Return for correction / Reject).
                     </p>
                   </div>
 

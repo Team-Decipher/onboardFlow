@@ -619,9 +619,17 @@ public class OnboardingCaseService : IOnboardingCaseService
             i.Status.Equals("Needs correction", StringComparison.OrdinalIgnoreCase) ||
             i.Status.Equals("NeedsCorrection", StringComparison.OrdinalIgnoreCase));
 
+        var rejectedItem = c.Items.FirstOrDefault(i =>
+            i.Status.Equals(OnboardingItemStatuses.Rejected, StringComparison.OrdinalIgnoreCase));
+
         string? bannerMsg = null;
         string? bannerSub = null;
-        if (needsCorrectionItem != null)
+        if (rejectedItem != null)
+        {
+            bannerMsg = "One document was rejected and needs your client's attention";
+            bannerSub = $"{rejectedItem.DocumentName} was rejected during review. A replacement document is required.";
+        }
+        else if (needsCorrectionItem != null)
         {
             bannerMsg = "One document needs your client's attention";
             bannerSub = $"{needsCorrectionItem.DocumentName} was returned for correction. Finance review continues after replacement.";

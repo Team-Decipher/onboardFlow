@@ -15,6 +15,8 @@ public sealed class ApprovalStepDto
     public string ReviewerName { get; set; } = string.Empty;
     public int SequenceOrder { get; set; } = 1;
     public string Status { get; set; } = nameof(ApprovalStepStatus.Pending);
+    public string? DecisionComment { get; set; }
+    public DateTime? ReviewedAtUtc { get; set; }
     public DateTime? DueDate { get; set; }
     public DateTime CreatedAtUtc { get; set; }
     public DateTime? UpdatedAtUtc { get; set; }

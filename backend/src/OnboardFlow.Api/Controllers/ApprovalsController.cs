@@ -17,13 +17,16 @@ public sealed class ApprovalsController : ControllerBase
 {
     private readonly IApprovalRoutingService _routingService;
     private readonly IReviewerQueueService? _queueService;
+    private readonly IApprovalDecisionService? _decisionService;
 
     public ApprovalsController(
         IApprovalRoutingService routingService,
-        IReviewerQueueService? queueService = null)
+        IReviewerQueueService? queueService = null,
+        IApprovalDecisionService? decisionService = null)
     {
         _routingService = routingService;
         _queueService = queueService;
+        _decisionService = decisionService;
     }
 
     /// <summary>
@@ -91,6 +94,58 @@ public sealed class ApprovalsController : ControllerBase
             ReviewTaskAccessOutcome.Found => Ok(result.Task),
             ReviewTaskAccessOutcome.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { message = result.Message }),
             ReviewTaskAccessOutcome.Conflict => Conflict(new { message = result.Message }),
+            _ => NotFound(new { message = result.Message })
+        };
+    }
+
+    /// <summary>
+    /// POST /api/reviews/{documentId}/reject
+    /// POST /api/approvals/my-queue/{approvalStepId}/reject
+    /// Rejects an assigned document review step with a required rejection comment and records an audit entry.
+    /// </summary>
+    [HttpPost("api/reviews/{targetId:guid}/reject")]
+    [HttpPost("api/approvals/my-queue/{targetId:guid}/reject")]
+    [Authorize(Roles = AppRoles.Reviewer)]
+    [ProducesResponseType(typeof(RejectDocumentResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<RejectDocumentResponseDto>> RejectDocument(
+        Guid targetId,
+        [FromBody] RejectDocumentRequestDto? request,
+        CancellationToken ct = default)
+    {
+        if (_decisionService is null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Approval decision service is not configured." });
+        }
+
+        if (!TryGetAuthenticatedUserId(out var reviewerId))
+        {
+            return Unauthorized(new { message = "Authenticated reviewer identity could not be resolved." });
+        }
+
+        var reviewerName = User?.FindFirstValue(ClaimTypes.Name) ?? User?.FindFirstValue("name");
+        var reviewerEmail = User?.FindFirstValue(ClaimTypes.Email) ?? User?.FindFirstValue("email");
+        var reviewerRole = User?.FindFirstValue(ClaimTypes.Role) ?? User?.FindFirstValue("role");
+
+        var result = await _decisionService.RejectDocumentAsync(
+            targetId,
+            reviewerId,
+            reviewerName,
+            reviewerEmail,
+            reviewerRole,
+            request ?? new RejectDocumentRequestDto(),
+            ct);
+
+        return result.Outcome switch
+        {
+            ApprovalDecisionOutcome.Succeeded => Ok(result.Data),
+            ApprovalDecisionOutcome.ValidationFailed => BadRequest(new { message = result.Message, errors = result.Errors }),
+            ApprovalDecisionOutcome.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { message = result.Message }),
+            ApprovalDecisionOutcome.Conflict => Conflict(new { message = result.Message }),
             _ => NotFound(new { message = result.Message })
         };
     }

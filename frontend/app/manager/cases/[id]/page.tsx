@@ -298,11 +298,16 @@ function CaseDetailContent() {
                             const isApproved = item.status.toLowerCase() === "approved";
                             const isInReview = item.status.toLowerCase() === "in review" || item.status.toLowerCase() === "inreview";
                             const isCorrection = item.status.toLowerCase() === "needs correction" || item.status.toLowerCase() === "needscorrection";
+                            const isRejected = item.status.toLowerCase() === "rejected";
+                            const rejectionReason =
+                              item.rejectionComment ||
+                              item.currentApprovalStep?.decisionComment ||
+                              null;
 
                             let actionLabel = "Upload ->";
                             if (isApproved || isInReview) {
                               actionLabel = "View ->";
-                            } else if (isCorrection) {
+                            } else if (isCorrection || isRejected) {
                               actionLabel = "Replace ->";
                             }
 
@@ -318,6 +323,12 @@ function CaseDetailContent() {
                                     {" · "}
                                     {item.uploadedFileName || "Not uploaded"}
                                   </div>
+                                  {isRejected && rejectionReason && (
+                                    <div className="mt-1.5 text-xs text-[#b91c1c] bg-red-50 border border-red-200/80 rounded-lg px-2.5 py-1.5">
+                                      <span className="font-semibold">Rejected: </span>
+                                      <span>{rejectionReason}</span>
+                                    </div>
+                                  )}
                                 </td>
 
                                 {/* Status */}

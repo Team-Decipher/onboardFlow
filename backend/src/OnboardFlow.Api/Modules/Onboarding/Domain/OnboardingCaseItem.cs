@@ -9,6 +9,7 @@ public static class OnboardingItemStatuses
     public const string InReview = "In review";
     public const string NeedsCorrection = "Needs correction";
     public const string Approved = "Approved";
+    public const string Rejected = "Rejected";
 }
 
 public class OnboardingCaseItem

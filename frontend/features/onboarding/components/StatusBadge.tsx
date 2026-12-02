@@ -27,6 +27,14 @@ export function StatusBadge({ status }: { status: string }) {
     );
   }
 
+  if (norm === "rejected") {
+    return (
+      <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-medium bg-[#fee2e2] text-[#b91c1c]">
+        Rejected
+      </span>
+    );
+  }
+
   if (norm === "approved") {
     return (
       <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-medium bg-[#dcfce7] text-[#15803d]">
