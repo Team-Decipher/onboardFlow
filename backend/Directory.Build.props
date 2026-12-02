@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup Condition="'$(DOTNET_ARTIFACTS_PATH)' != ''">
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath>$(DOTNET_ARTIFACTS_PATH)</ArtifactsPath>
+  </PropertyGroup>
+</Project>
