@@ -1,5 +1,6 @@
 import { RouteDocumentResponse } from "@/features/onboarding/types/onboarding.types";
 import {
+  ApproveStepResponse,
   RejectDocumentResponse,
   ReviewerQueueResponse,
   ReviewTaskDetail,
@@ -115,6 +116,33 @@ export async function rejectReviewTask(
     ok: res.ok,
     status: res.status,
     data: res.ok ? (payload as RejectDocumentResponse) : null,
+    message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
+  };
+}
+
+export async function approveApprovalStep(
+  stepId: string,
+  comment?: string
+): Promise<ApiResult<ApproveStepResponse>> {
+  const res = await fetch(
+    `${getApiUrl()}/api/approval-steps/${encodeURIComponent(stepId)}/approve`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...buildAuthHeaders(),
+      },
+      body: JSON.stringify({
+        comment: comment?.trim() || null,
+      }),
+    }
+  );
+
+  const payload = await res.json().catch(() => null);
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as ApproveStepResponse) : null,
     message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
   };
 }

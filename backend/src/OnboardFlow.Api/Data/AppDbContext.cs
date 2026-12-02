@@ -194,6 +194,11 @@ public class AppDbContext : DbContext
                   .HasForeignKey(s => s.ReviewerId)
                   .OnDelete(DeleteBehavior.Restrict);
 
+            entity.HasOne<User>()
+                  .WithMany()
+                  .HasForeignKey(s => s.ApprovedByUserId)
+                  .OnDelete(DeleteBehavior.Restrict);
+
             entity.HasIndex(s => s.CaseChecklistItemId);
             entity.HasIndex(s => s.OnboardingCaseId);
             entity.HasIndex(s => new { s.ReviewerId, s.Status });
