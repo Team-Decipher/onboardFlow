@@ -173,8 +173,6 @@ public sealed class ReviewerQueueService : IReviewerQueueService
             IsOverdue = baseItem.IsOverdue,
             Status = baseItem.Status,
             ChecklistItemStatus = step.CaseChecklistItem?.Status ?? baseItem.Status,
-            DecisionComment = step.DecisionComment,
-            ReviewedAtUtc = step.ReviewedAtUtc,
             ChecklistInstructions = BuildChecklistInstructions(
                 baseItem.ChecklistItemName,
                 baseItem.ClientOrganisationName,

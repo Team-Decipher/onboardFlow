@@ -271,11 +271,23 @@ function ReviewDocumentDetailContent() {
                     <button
                       type="button"
                       onClick={() => {
+                        const stepId = approvalStepId ?? "";
                         const trimmed = reviewComment.trim();
-                        const rejectUrl = trimmed
-                          ? `/review-queue/${encodeURIComponent(approvalStepId ?? "")}/reject?comment=${encodeURIComponent(trimmed)}`
-                          : `/review-queue/${encodeURIComponent(approvalStepId ?? "")}/reject`;
-                        router.push(rejectUrl);
+                        if (typeof window !== "undefined" && stepId) {
+                          if (trimmed) {
+                            sessionStorage.setItem(
+                              `onboardflow_reject_draft_${stepId}`,
+                              trimmed
+                            );
+                          } else {
+                            sessionStorage.removeItem(
+                              `onboardflow_reject_draft_${stepId}`
+                            );
+                          }
+                        }
+                        router.push(
+                          `/review-queue/${encodeURIComponent(stepId)}/reject`
+                        );
                       }}
                       className="w-full py-2.5 px-4 rounded-xl bg-[#b9382c] hover:bg-[#a12f24] text-white text-xs font-semibold transition-colors cursor-pointer"
                     >

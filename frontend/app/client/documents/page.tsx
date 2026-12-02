@@ -13,6 +13,13 @@ interface CaseItemSummary {
   documentName: string;
   isRequired: boolean;
   status: string;
+  rejectionComment?: string | null;
+  reviewedAtUtc?: string | null;
+  currentApprovalStep?: {
+    reviewerName?: string;
+    decisionComment?: string | null;
+    reviewedAtUtc?: string | null;
+  } | null;
 }
 
 interface CaseDetailSummary {
@@ -141,34 +148,76 @@ export default function ClientDocumentsPage() {
           <div className="space-y-3">
             {caseItems.map((item) => {
               const doc = docsByItemId.get(item.id);
+              const isRejected = item.status.trim().toLowerCase() === "rejected";
+              const rejectionComment =
+                item.rejectionComment ||
+                item.currentApprovalStep?.decisionComment ||
+                null;
+              const reviewerName = item.currentApprovalStep?.reviewerName;
+
               return (
                 <div
                   key={item.id}
                   className="rounded-2xl bg-[#0d272d] border border-[#18434d] p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
                 >
-                  <div>
-                    <div className="flex items-center gap-2">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-sm sm:text-base">
                         {item.documentName}
                       </span>
                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#143d46] text-cyan-300">
                         {item.isRequired ? "Required" : "Optional"}
                       </span>
+                      {isRejected && (
+                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-red-950/80 border border-red-600/60 text-red-200">
+                          Rejected
+                        </span>
+                      )}
                     </div>
                     {doc ? (
-                      <p className="text-xs text-emerald-300 mt-1">
+                      <p
+                        className={`text-xs ${
+                          isRejected ? "text-red-300" : "text-emerald-300"
+                        }`}
+                      >
                         Uploaded: {doc.fileName} (v{doc.currentVersionNumber})
                       </p>
                     ) : (
-                      <p className="text-xs text-slate-400 mt-1">
+                      <p className="text-xs text-slate-400">
                         Not uploaded yet
                       </p>
                     )}
+                    {isRejected && rejectionComment && (
+                      <div className="rounded-xl bg-red-950/60 border border-red-700/60 px-3 py-2 text-xs text-red-200">
+                        <span className="font-semibold text-red-100">
+                          Rejection reason
+                          {reviewerName ? ` (${reviewerName})` : ""}:{" "}
+                        </span>
+                        <span>{rejectionComment}</span>
+                      </div>
+                    )}
                   </div>
 
-                  {doc ? (
-                    <span className="text-xs font-semibold text-emerald-300 px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-700/50 self-start sm:self-center">
-                      Submitted
+                  {isRejected ? (
+                    <div className="flex flex-col sm:items-end gap-2 shrink-0">
+                      <Link
+                        href={`/client/documents/upload?caseId=${encodeURIComponent(
+                          selectedCaseId
+                        )}&itemId=${encodeURIComponent(
+                          item.id
+                        )}&itemName=${encodeURIComponent(item.documentName)}`}
+                        className="px-4 py-2 rounded-xl bg-[#b9382c] hover:bg-[#a12f24] text-white text-xs font-semibold text-center transition-colors"
+                      >
+                        Upload new document
+                      </Link>
+                    </div>
+                  ) : doc ? (
+                    <span className="text-xs font-semibold text-emerald-300 px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-700/50 self-start sm:self-center shrink-0">
+                      {item.status === "Approved"
+                        ? "Approved"
+                        : item.status === "In review"
+                        ? "In review"
+                        : "Submitted"}
                     </span>
                   ) : (
                     <Link
@@ -177,7 +226,7 @@ export default function ClientDocumentsPage() {
                       )}&itemId=${encodeURIComponent(
                         item.id
                       )}&itemName=${encodeURIComponent(item.documentName)}`}
-                      className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold text-center transition-colors"
+                      className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold text-center transition-colors shrink-0"
                     >
                       Upload document
                     </Link>

@@ -52,8 +52,6 @@ export interface ReviewTaskDetail {
   isOverdue: boolean;
   status: string;
   checklistItemStatus?: string;
-  decisionComment?: string | null;
-  reviewedAtUtc?: string | null;
   checklistInstructions: string;
 }
 

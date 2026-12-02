@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
 import {
@@ -14,19 +14,25 @@ import { ReviewTaskDetail } from "@/features/approvals/types";
 const STALE_TASK_FALLBACK =
   "This review task is no longer available or assigned to you. Refresh your queue.";
 
+const MAX_REJECTION_COMMENT_LENGTH = 2000;
+
 function RejectDocumentContent() {
   const params = useParams<{ approvalStepId: string }>();
   const router = useRouter();
-  const searchParams = useSearchParams();
   const approvalStepId = params?.approvalStepId ?? "";
-  const initialComment = searchParams.get("comment") ?? "";
+  const draftStorageKey = approvalStepId
+    ? `onboardflow_reject_draft_${approvalStepId}`
+    : "";
 
   const [task, setTask] = useState<ReviewTaskDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [rejectionComment, setRejectionComment] = useState(initialComment);
+  const [rejectionComment, setRejectionComment] = useState(() => {
+    if (typeof window === "undefined" || !approvalStepId) return "";
+    return sessionStorage.getItem(`onboardflow_reject_draft_${approvalStepId}`) ?? "";
+  });
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -82,6 +88,13 @@ function RejectDocumentContent() {
       return;
     }
 
+    if (trimmed.length > MAX_REJECTION_COMMENT_LENGTH) {
+      setSubmitError(
+        `Rejection comment cannot exceed ${MAX_REJECTION_COMMENT_LENGTH} characters.`
+      );
+      return;
+    }
+
     setSubmitting(true);
     setSubmitError(null);
 
@@ -94,6 +107,9 @@ function RejectDocumentContent() {
       );
 
       if (res.ok) {
+        if (typeof window !== "undefined" && draftStorageKey) {
+          sessionStorage.removeItem(draftStorageKey);
+        }
         router.push("/review-queue");
         return;
       }
@@ -173,16 +189,22 @@ function RejectDocumentContent() {
 
                 {/* Required Comment Input */}
                 <div>
-                  <label
-                    htmlFor="rejection-comment"
-                    className="block text-xs font-semibold text-slate-800 mb-2"
-                  >
-                    Rejection comment <span className="text-[#b9382c]">*</span>
-                  </label>
+                  <div className="flex items-center justify-between mb-2">
+                    <label
+                      htmlFor="rejection-comment"
+                      className="block text-xs font-semibold text-slate-800"
+                    >
+                      Rejection comment <span className="text-[#b9382c]">*</span>
+                    </label>
+                    <span className="text-[11px] text-slate-400">
+                      {rejectionComment.length}/{MAX_REJECTION_COMMENT_LENGTH}
+                    </span>
+                  </div>
                   <textarea
                     id="rejection-comment"
                     rows={3}
                     required
+                    maxLength={MAX_REJECTION_COMMENT_LENGTH}
                     value={rejectionComment}
                     onChange={(e) => {
                       setRejectionComment(e.target.value);
@@ -229,11 +251,14 @@ function RejectDocumentContent() {
                   <button
                     type="button"
                     disabled={submitting}
-                    onClick={() =>
+                    onClick={() => {
+                      if (typeof window !== "undefined" && draftStorageKey) {
+                        sessionStorage.removeItem(draftStorageKey);
+                      }
                       router.push(
                         `/review-queue/${encodeURIComponent(approvalStepId)}`
-                      )
-                    }
+                      );
+                    }}
                     className="px-4 py-2.5 rounded-xl border border-slate-300 bg-[#e8ecef] hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                   >
                     Keep reviewing

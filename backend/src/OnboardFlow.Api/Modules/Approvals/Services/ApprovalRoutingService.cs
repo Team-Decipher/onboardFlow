@@ -351,8 +351,11 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
                 itemDto.Status.Equals(OnboardingItemStatuses.NeedsCorrection, StringComparison.OrdinalIgnoreCase) ||
                 itemDto.Status.Equals("NeedsCorrection", StringComparison.OrdinalIgnoreCase);
 
+            var isRejected =
+                itemDto.Status.Equals(OnboardingItemStatuses.Rejected, StringComparison.OrdinalIgnoreCase);
+
             var isRouted = activeStep is not null || isInReviewOrApproved;
-            var isUnrouted = isUploaded && !isRouted && (docMeta is not null || !isNeedsCorrection);
+            var isUnrouted = isUploaded && !isRouted && !isRejected && (docMeta is not null || !isNeedsCorrection);
 
             string? routingWarning = null;
             if (isUnrouted)
@@ -389,6 +392,10 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             itemDto.IsRouted = isRouted;
             itemDto.IsUnrouted = isUnrouted;
             itemDto.RoutingWarning = routingWarning;
+            itemDto.RejectionComment = latestStep?.Status == ApprovalStepStatus.Rejected
+                ? latestStep.DecisionComment
+                : null;
+            itemDto.ReviewedAtUtc = latestStep?.ReviewedAtUtc;
             itemDto.CurrentApprovalStep = latestStep is not null ? MapToDto(latestStep, itemDto.ReviewerName) : null;
         }
 
@@ -412,7 +419,8 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
                 string.Equals(item.Status, "InReview", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(item.Status, OnboardingItemStatuses.Approved, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(item.Status, OnboardingItemStatuses.NeedsCorrection, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(item.Status, "NeedsCorrection", StringComparison.OrdinalIgnoreCase);
+                string.Equals(item.Status, "NeedsCorrection", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Status, OnboardingItemStatuses.Rejected, StringComparison.OrdinalIgnoreCase);
 
             if (isUploaded && !isRoutedOrProcessed)
             {
@@ -445,6 +453,8 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             ReviewerName = reviewerName ?? step.Reviewer?.FullName ?? "Assigned Reviewer",
             SequenceOrder = step.SequenceOrder,
             Status = step.Status.ToString(),
+            DecisionComment = step.DecisionComment,
+            ReviewedAtUtc = step.ReviewedAtUtc,
             DueDate = step.DueDate,
             CreatedAtUtc = step.CreatedAtUtc,
             UpdatedAtUtc = step.UpdatedAtUtc

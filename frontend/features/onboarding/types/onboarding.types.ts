@@ -44,6 +44,8 @@ export interface ApprovalStep {
   reviewerName: string;
   sequenceOrder: number;
   status: string;
+  decisionComment?: string | null;
+  reviewedAtUtc?: string | null;
   dueDate?: string | null;
   createdAtUtc: string;
   updatedAtUtc?: string | null;
@@ -62,7 +64,7 @@ export interface OnboardingCaseItem {
   documentName: string;
   isRequired: boolean;
   orderIndex: number;
-  status: string; // "Approved" | "In review" | "Needs correction" | "Missing"
+  status: string; // "Approved" | "In review" | "Needs correction" | "Rejected" | "Missing"
   assignedReviewerId?: string | null;
   reviewerName: string;
   hasAssignedReviewer?: boolean;
@@ -75,6 +77,8 @@ export interface OnboardingCaseItem {
   isRouted?: boolean;
   isUnrouted?: boolean;
   routingWarning?: string | null;
+  rejectionComment?: string | null;
+  reviewedAtUtc?: string | null;
   currentApprovalStep?: ApprovalStep | null;
 }
 

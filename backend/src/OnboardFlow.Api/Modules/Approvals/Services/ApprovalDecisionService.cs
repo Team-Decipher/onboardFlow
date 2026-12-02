@@ -158,7 +158,16 @@ public sealed class ApprovalDecisionService : IApprovalDecisionService
 
         if (explicitApprovalStepId.HasValue && explicitApprovalStepId.Value != Guid.Empty)
         {
-            return await query.FirstOrDefaultAsync(s => s.Id == explicitApprovalStepId.Value, ct);
+            var matched = await query.FirstOrDefaultAsync(s => s.Id == explicitApprovalStepId.Value, ct);
+            if (matched is null)
+            {
+                return null;
+            }
+
+            var matchesTarget = matched.Id == targetId ||
+                (matched.DocumentId.HasValue && matched.DocumentId.Value == targetId);
+
+            return matchesTarget ? matched : null;
         }
 
         var byStepId = await query.FirstOrDefaultAsync(s => s.Id == targetId, ct);
@@ -170,6 +179,7 @@ public sealed class ApprovalDecisionService : IApprovalDecisionService
         return await query
             .Where(s => s.DocumentId == targetId)
             .OrderByDescending(s => s.Status == ApprovalStepStatus.Pending)
+            .ThenBy(s => s.SequenceOrder)
             .ThenByDescending(s => s.CreatedAtUtc)
             .FirstOrDefaultAsync(ct);
     }

@@ -15,7 +15,9 @@ using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Approvals.DTOs;
 using OnboardFlow.Api.Modules.Approvals.Services;
 using OnboardFlow.Api.Modules.Approvals.Validators;
+using OnboardFlow.Api.Modules.Cases.DTOs;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
+using OnboardFlow.Api.Modules.Onboarding.DTOs;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 using ClientOrganisation = OnboardFlow.Api.Modules.UsersAndAccess.Domain.ClientOrganisation;
 
@@ -282,5 +284,143 @@ public class RejectDocumentTests
         var authorizeAttr = method!.GetCustomAttribute<AuthorizeAttribute>();
         Assert.NotNull(authorizeAttr);
         Assert.Equal(AppRoles.Reviewer, authorizeAttr!.Roles);
+    }
+
+    [Theory]
+    [InlineData(ApprovalStepStatus.Approved)]
+    [InlineData(ApprovalStepStatus.Rejected)]
+    public async Task RejectDocument_WhenStepAlreadyDecided_Returns409Conflict(ApprovalStepStatus existingStatus)
+    {
+        await using var appDb = CreateAppDb();
+        var (assignedReviewer, _, _, step, documentId) = await SeedPendingReviewAsync(appDb);
+        step.Status = existingStatus;
+        await appDb.SaveChangesAsync();
+
+        var controller = CreateController(appDb, assignedReviewer);
+        var actionResult = await controller.RejectDocument(
+            documentId,
+            new RejectDocumentRequestDto { RejectionComment = "Trying to reject an already decided step." });
+
+        Assert.IsType<ConflictObjectResult>(actionResult.Result);
+        Assert.Empty(appDb.AuditLogs);
+    }
+
+    [Fact]
+    public async Task RejectDocument_WhenCommentExceeds2000Chars_Returns400BadRequest()
+    {
+        await using var appDb = CreateAppDb();
+        var (assignedReviewer, _, item, step, documentId) = await SeedPendingReviewAsync(appDb);
+        var controller = CreateController(appDb, assignedReviewer);
+
+        var tooLongComment = new string('x', 2001);
+        var actionResult = await controller.RejectDocument(
+            documentId,
+            new RejectDocumentRequestDto { RejectionComment = tooLongComment });
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(actionResult.Result);
+        Assert.Equal(StatusCodes.Status400BadRequest, badRequest.StatusCode);
+
+        var unchangedStep = await appDb.ApprovalSteps.SingleAsync(s => s.Id == step.Id);
+        Assert.Equal(ApprovalStepStatus.Pending, unchangedStep.Status);
+        var unchangedItem = await appDb.OnboardingCaseItems.SingleAsync(i => i.Id == item.Id);
+        Assert.Equal(OnboardingItemStatuses.InReview, unchangedItem.Status);
+        Assert.Empty(appDb.AuditLogs);
+    }
+
+    [Fact]
+    public async Task RejectDocument_ByApprovalStepIdWhenDocumentIdIsNull_Succeeds()
+    {
+        await using var appDb = CreateAppDb();
+        var (assignedReviewer, _, item, step, _) = await SeedPendingReviewAsync(appDb);
+        step.DocumentId = null;
+        await appDb.SaveChangesAsync();
+
+        var controller = CreateController(appDb, assignedReviewer);
+        const string comment = "Signature page is illegible.";
+        var actionResult = await controller.RejectDocument(
+            step.Id,
+            new RejectDocumentRequestDto { RejectionComment = comment });
+
+        var okResult = Assert.IsType<OkObjectResult>(actionResult.Result);
+        var payload = Assert.IsType<RejectDocumentResponseDto>(okResult.Value);
+        Assert.Equal(step.Id, payload.ApprovalStepId);
+        Assert.Null(payload.DocumentId);
+        Assert.Equal(OnboardingItemStatuses.Rejected, payload.ChecklistItemStatus);
+
+        var updatedItem = await appDb.OnboardingCaseItems.SingleAsync(i => i.Id == item.Id);
+        Assert.Equal(OnboardingItemStatuses.Rejected, updatedItem.Status);
+    }
+
+    [Fact]
+    public async Task RejectDocument_WhenRouteTargetIdMismatchesRequestApprovalStepId_Returns404NotFound()
+    {
+        await using var appDb = CreateAppDb();
+        var (assignedReviewer, _, _, step, _) = await SeedPendingReviewAsync(appDb);
+        var controller = CreateController(appDb, assignedReviewer);
+
+        var actionResult = await controller.RejectDocument(
+            Guid.NewGuid(),
+            new RejectDocumentRequestDto
+            {
+                RejectionComment = "Mismatched route id.",
+                ApprovalStepId = step.Id
+            });
+
+        Assert.IsType<NotFoundObjectResult>(actionResult.Result);
+
+        var unchangedStep = await appDb.ApprovalSteps.SingleAsync(s => s.Id == step.Id);
+        Assert.Equal(ApprovalStepStatus.Pending, unchangedStep.Status);
+        Assert.Empty(appDb.AuditLogs);
+    }
+
+    [Fact]
+    public async Task EnrichCaseDetailAndSummaryWarnings_WhenRejected_ExposesCommentAndDoesNotMarkUnrouted()
+    {
+        await using var appDb = CreateAppDb();
+        var (assignedReviewer, _, item, step, documentId) = await SeedPendingReviewAsync(appDb);
+        var controller = CreateController(appDb, assignedReviewer);
+
+        const string comment = "Missing company stamp on final page.";
+        await controller.RejectDocument(
+            documentId,
+            new RejectDocumentRequestDto { RejectionComment = comment });
+
+        var onboardingCase = await appDb.OnboardingCases
+            .Include(c => c.Items)
+                .ThenInclude(i => i.AssignedReviewer)
+            .SingleAsync(c => c.Id == item.OnboardingCaseId);
+
+        var detailDto = new OnboardingCaseDetailDto
+        {
+            Id = onboardingCase.Id,
+            Items = onboardingCase.Items.Select(i => new OnboardingCaseItemDto
+            {
+                Id = i.Id,
+                DocumentName = i.DocumentName,
+                IsRequired = i.IsRequired,
+                OrderIndex = i.OrderIndex,
+                Status = i.Status,
+                AssignedReviewerId = i.AssignedReviewerId,
+                ReviewerName = i.ReviewerName ?? "Unassigned",
+                UploadedFileName = i.UploadedFileName
+            }).ToList()
+        };
+
+        var routingService = new ApprovalRoutingService(appDb);
+        await routingService.EnrichCaseDetailAsync(onboardingCase, detailDto);
+
+        var enrichedItem = Assert.Single(detailDto.Items);
+        Assert.False(enrichedItem.IsUnrouted);
+        Assert.False(detailDto.HasUnroutedDocuments);
+        Assert.Equal(comment, enrichedItem.RejectionComment);
+        Assert.Equal(FixedNowUtc.UtcDateTime, enrichedItem.ReviewedAtUtc);
+        Assert.NotNull(enrichedItem.CurrentApprovalStep);
+        Assert.Equal(comment, enrichedItem.CurrentApprovalStep!.DecisionComment);
+        Assert.Equal(FixedNowUtc.UtcDateTime, enrichedItem.CurrentApprovalStep.ReviewedAtUtc);
+
+        var summaryDto = new CaseSummaryDto();
+        ApprovalRoutingService.PopulateSummaryWarnings(onboardingCase, summaryDto);
+        Assert.False(summaryDto.IsUnrouted);
+        Assert.Empty(summaryDto.RoutingWarnings);
     }
 }
