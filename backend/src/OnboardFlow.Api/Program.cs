@@ -81,6 +81,7 @@ builder.Services.AddScoped<IDocumentReader, DocumentReader>();
 builder.Services.AddScoped<IApprovalRoutingService, ApprovalRoutingService>();
 builder.Services.AddScoped<IReviewerQueueService, ReviewerQueueService>();
 builder.Services.AddScoped<IValidator<RejectDocumentRequestDto>, RejectDocumentRequestValidator>();
+builder.Services.AddScoped<IValidator<ReturnForCorrectionRequestDto>, ReturnForCorrectionRequestValidator>();
 builder.Services.AddScoped<IApprovalDecisionService, ApprovalDecisionService>();
 builder.Services.AddScoped<IApprovalService, ApprovalService>();
 builder.Services.AddScoped<IDocumentApprovalRouter, DocumentApprovalRouterAdapter>();

@@ -88,6 +88,8 @@ public class OnboardingCaseItemDto
     public bool IsUnrouted { get; set; }
     public string? RoutingWarning { get; set; }
     public string? RejectionComment { get; set; }
+    public string? RejectionReviewerName { get; set; }
+    public DateTime? RejectionReviewedAtUtc { get; set; }
     public DateTime? ReviewedAtUtc { get; set; }
     public ApprovalStepDto? CurrentApprovalStep { get; set; }
 }

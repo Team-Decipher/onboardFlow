@@ -41,6 +41,37 @@ public sealed class RejectDocumentResult
     public RejectDocumentResponseDto? Data { get; init; }
 }
 
+/// <summary>Reason required when returning a document for correction.</summary>
+public sealed class ReturnForCorrectionRequestDto
+{
+    [StringLength(2000)]
+    public string? Reason { get; set; }
+    public Guid? ApprovalStepId { get; set; }
+}
+
+/// <summary>Result of returning a document review step to the client.</summary>
+public sealed class ReturnForCorrectionResponseDto
+{
+    public Guid ApprovalStepId { get; set; }
+    public Guid? DocumentId { get; set; }
+    public Guid CaseId { get; set; }
+    public Guid ChecklistItemId { get; set; }
+    public string StepStatus { get; set; } = "Rejected";
+    public string ChecklistItemStatus { get; set; } = OnboardingItemStatuses.NeedsCorrection;
+    public string Reason { get; set; } = string.Empty;
+    public Guid ReturnedById { get; set; }
+    public string ReturnedByName { get; set; } = string.Empty;
+    public DateTime ReturnedAtUtc { get; set; }
+}
+
+public sealed class ReturnForCorrectionResult
+{
+    public ApprovalDecisionOutcome Outcome { get; init; }
+    public string? Message { get; init; }
+    public string[] Errors { get; init; } = Array.Empty<string>();
+    public ReturnForCorrectionResponseDto? Data { get; init; }
+}
+
 public sealed class ApproveStepRequestDto
 {
     [StringLength(2000)]

@@ -14,6 +14,8 @@ interface CaseItemSummary {
   isRequired: boolean;
   status: string;
   rejectionComment?: string | null;
+  rejectionReviewerName?: string | null;
+  rejectionReviewedAtUtc?: string | null;
   reviewedAtUtc?: string | null;
   currentApprovalStep?: {
     reviewerName?: string;
@@ -56,7 +58,15 @@ export default function ClientDocumentsPage() {
         const data = Array.isArray(raw) ? raw : raw.items ?? [];
         setCases(data);
         if (data.length > 0) {
-          setSelectedCaseId(data[0].id);
+          const requestedCaseId =
+            typeof window !== "undefined"
+              ? new URLSearchParams(window.location.search).get("caseId")
+              : null;
+          setSelectedCaseId(
+            data.some((item) => item.id === requestedCaseId)
+              ? requestedCaseId!
+              : data[0].id
+          );
         }
       } catch (err) {
         setError(
@@ -148,12 +158,19 @@ export default function ClientDocumentsPage() {
           <div className="space-y-3">
             {caseItems.map((item) => {
               const doc = docsByItemId.get(item.id);
-              const isRejected = item.status.trim().toLowerCase() === "rejected";
+              const normalizedStatus = item.status.trim().toLowerCase();
+              const isRejected = normalizedStatus === "rejected";
+              const isNeedsCorrection =
+                normalizedStatus === "needs correction" ||
+                normalizedStatus === "needscorrection";
+              const canUploadCorrection = isRejected || isNeedsCorrection;
               const rejectionComment =
                 item.rejectionComment ||
                 item.currentApprovalStep?.decisionComment ||
                 null;
-              const reviewerName = item.currentApprovalStep?.reviewerName;
+              const reviewerName =
+                item.rejectionReviewerName ||
+                item.currentApprovalStep?.reviewerName;
 
               return (
                 <div
@@ -168,6 +185,11 @@ export default function ClientDocumentsPage() {
                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#143d46] text-cyan-300">
                         {item.isRequired ? "Required" : "Optional"}
                       </span>
+                      {isNeedsCorrection && (
+                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-950/80 border border-amber-600/60 text-amber-200">
+                          Needs correction
+                        </span>
+                      )}
                       {isRejected && (
                         <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-red-950/80 border border-red-600/60 text-red-200">
                           Rejected
@@ -177,7 +199,7 @@ export default function ClientDocumentsPage() {
                     {doc ? (
                       <p
                         className={`text-xs ${
-                          isRejected ? "text-red-300" : "text-emerald-300"
+                          canUploadCorrection ? "text-amber-200" : "text-emerald-300"
                         }`}
                       >
                         Uploaded: {doc.fileName} (v{doc.currentVersionNumber})
@@ -187,28 +209,34 @@ export default function ClientDocumentsPage() {
                         Not uploaded yet
                       </p>
                     )}
-                    {isRejected && rejectionComment && (
-                      <div className="rounded-xl bg-red-950/60 border border-red-700/60 px-3 py-2 text-xs text-red-200">
-                        <span className="font-semibold text-red-100">
-                          Rejection reason
-                          {reviewerName ? ` (${reviewerName})` : ""}:{" "}
+                    {rejectionComment && (
+                      <div className="rounded-xl bg-amber-950/60 border border-amber-700/60 px-3 py-2 text-xs text-amber-100">
+                        <span className="font-semibold">
+                          Reviewer feedback
+                          {reviewerName ? ` (${reviewerName})` : ""}
+                          {item.rejectionReviewedAtUtc
+                            ? ` · ${new Date(item.rejectionReviewedAtUtc).toLocaleDateString()}`
+                            : ""}
+                          :{" "}
                         </span>
                         <span>{rejectionComment}</span>
                       </div>
                     )}
                   </div>
 
-                  {isRejected ? (
+                  {canUploadCorrection ? (
                     <div className="flex flex-col sm:items-end gap-2 shrink-0">
                       <Link
                         href={`/client/documents/upload?caseId=${encodeURIComponent(
                           selectedCaseId
                         )}&itemId=${encodeURIComponent(
                           item.id
-                        )}&itemName=${encodeURIComponent(item.documentName)}`}
-                        className="px-4 py-2 rounded-xl bg-[#b9382c] hover:bg-[#a12f24] text-white text-xs font-semibold text-center transition-colors"
+                        )}&itemName=${encodeURIComponent(
+                          item.documentName
+                        )}&correction=true`}
+                        className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold text-center transition-colors"
                       >
-                        Upload new document
+                        Upload Corrected Document
                       </Link>
                     </div>
                   ) : doc ? (
@@ -217,6 +245,8 @@ export default function ClientDocumentsPage() {
                         ? "Approved"
                         : item.status === "In review"
                         ? "In review"
+                        : isNeedsCorrection
+                        ? "Needs correction"
                         : "Submitted"}
                     </span>
                   ) : (

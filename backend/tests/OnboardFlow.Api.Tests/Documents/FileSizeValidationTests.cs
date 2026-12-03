@@ -228,6 +228,7 @@ public class FileSizeValidationTests
         public Task<bool> CaseExistsAsync(Guid caseId, CancellationToken ct = default) => Task.FromResult(true);
         public Task<bool> CanClientAccessCaseAsync(Guid userId, Guid caseId, CancellationToken ct = default) => Task.FromResult(true);
         public Task<bool> ChecklistItemBelongsToCaseAsync(Guid caseId, Guid checklistItemId, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<string?> GetChecklistItemStatusAsync(Guid checklistItemId, CancellationToken ct = default) => Task.FromResult<string?>("Missing");
     }
 
     private sealed class FakeCurrentUser : ICurrentUser

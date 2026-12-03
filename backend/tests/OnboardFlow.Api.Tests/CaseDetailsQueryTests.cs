@@ -245,6 +245,9 @@ public class CaseDetailsQueryTests
         Assert.Equal(1, detail.RequiredApprovedCount);
         Assert.Equal(3, detail.RequiredTotalCount);
         Assert.Equal(33, detail.ProgressPercentage);
+        Assert.Equal(
+            "Needs correction",
+            detail.ChecklistItems.Single(i => i.DocumentName == "Tax certificate").Status);
 
         Assert.Single(detail.ApprovalSteps);
         Assert.Equal("Legal Review", detail.ApprovalSteps[0].Step);

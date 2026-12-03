@@ -151,6 +151,56 @@ public sealed class ApprovalsController : ControllerBase
     }
 
     /// <summary>
+    /// Returns an assigned document to the client for correction and records the required reason.
+    /// </summary>
+    [HttpPost("api/reviews/{targetId:guid}/return-for-correction")]
+    [HttpPost("api/approvals/my-queue/{targetId:guid}/return-for-correction")]
+    [Authorize(Roles = AppRoles.Reviewer)]
+    [ProducesResponseType(typeof(ReturnForCorrectionResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ReturnForCorrectionResponseDto>> ReturnForCorrection(
+        Guid targetId,
+        [FromBody] ReturnForCorrectionRequestDto? request,
+        CancellationToken ct = default)
+    {
+        if (_decisionService is null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Approval decision service is not configured." });
+        }
+
+        if (!TryGetAuthenticatedUserId(out var reviewerId))
+        {
+            return Unauthorized(new { message = "Authenticated reviewer identity could not be resolved." });
+        }
+
+        var reviewerName = User?.FindFirstValue(ClaimTypes.Name) ?? User?.FindFirstValue("name");
+        var reviewerEmail = User?.FindFirstValue(ClaimTypes.Email) ?? User?.FindFirstValue("email");
+        var reviewerRole = User?.FindFirstValue(ClaimTypes.Role) ?? User?.FindFirstValue("role");
+
+        var result = await _decisionService.ReturnForCorrectionAsync(
+            targetId,
+            reviewerId,
+            reviewerName,
+            reviewerEmail,
+            reviewerRole,
+            request ?? new ReturnForCorrectionRequestDto(),
+            ct);
+
+        return result.Outcome switch
+        {
+            ApprovalDecisionOutcome.Succeeded => Ok(result.Data),
+            ApprovalDecisionOutcome.ValidationFailed => BadRequest(new { message = result.Message, errors = result.Errors }),
+            ApprovalDecisionOutcome.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { message = result.Message }),
+            ApprovalDecisionOutcome.Conflict => Conflict(new { message = result.Message }),
+            _ => NotFound(new { message = result.Message })
+        };
+    }
+
+    /// <summary>
     /// POST /api/cases/{caseId}/items/{itemId}/route
     /// Routes an uploaded document on a checklist item to its assigned reviewer (or returns a clear warning if unassigned).
     /// </summary>

@@ -154,7 +154,8 @@ public class CaseQueryService : ICaseQueryService
                 {
                     "Approved" => "Approved",
                     "In review" or "InReview" or "Pending review" or "Pending" => "Pending review",
-                    "Needs correction" or "NeedsCorrection" or "Rejected" => "Rejected",
+                    "Needs correction" or "NeedsCorrection" => "Needs correction",
+                    "Rejected" => "Rejected",
                     _ => "Not submitted"
                 };
 
@@ -235,6 +236,9 @@ public class CaseQueryService : ICaseQueryService
 
         string? bannerMsg = null;
         string? bannerSub = null;
+        var correctionItems = checklistItems
+            .Where(i => i.IsRequired && i.Status == "Needs correction")
+            .ToList();
         var rejectedItems = checklistItems.Where(i => i.IsRequired && i.Status == "Rejected").ToList();
         var overdueItems = checklistItems.Where(i =>
             i.IsRequired &&
@@ -242,10 +246,16 @@ public class CaseQueryService : ICaseQueryService
             i.DueDate.HasValue &&
             i.DueDate.Value.Date < DateTime.UtcNow.Date).ToList();
 
-        if (rejectedItems.Any() && overdueItems.Any())
+        if ((correctionItems.Any() || rejectedItems.Any()) && overdueItems.Any())
         {
             bannerMsg = "Blocked and overdue work";
-            bannerSub = $"{rejectedItems[0].DocumentName} needs a client correction. {overdueItems[0].DocumentName} review is overdue (due {overdueItems[0].DueDateDisplay}). Required documents must be approved for automatic completion; optional documents do not block completion.";
+            var blockedItem = correctionItems.FirstOrDefault() ?? rejectedItems[0];
+            bannerSub = $"{blockedItem.DocumentName} needs a client correction. {overdueItems[0].DocumentName} review is overdue (due {overdueItems[0].DueDateDisplay}). Required documents must be approved for automatic completion; optional documents do not block completion.";
+        }
+        else if (correctionItems.Any())
+        {
+            bannerMsg = "Blocked work";
+            bannerSub = $"{correctionItems[0].DocumentName} was returned for correction. Required documents must be approved for automatic completion.";
         }
         else if (rejectedItems.Any())
         {

@@ -15,4 +15,13 @@ public interface IApprovalDecisionService
         string? reviewerRole,
         RejectDocumentRequestDto request,
         CancellationToken ct = default);
+
+    Task<ReturnForCorrectionResult> ReturnForCorrectionAsync(
+        Guid targetId,
+        Guid reviewerUserId,
+        string? reviewerName,
+        string? reviewerEmail,
+        string? reviewerRole,
+        ReturnForCorrectionRequestDto request,
+        CancellationToken ct = default);
 }

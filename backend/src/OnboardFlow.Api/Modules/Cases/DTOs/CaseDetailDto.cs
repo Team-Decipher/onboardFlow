@@ -37,7 +37,7 @@ public class CaseDetailChecklistItemDto
     public Guid? AssignedReviewerId { get; set; }
     public DateTime? DueDate { get; set; }
     public string DueDateDisplay { get; set; } = string.Empty;
-    public string Status { get; set; } = "Not submitted"; // "Approved", "Pending review", "Rejected", "Not submitted"
+    public string Status { get; set; } = "Not submitted"; // "Approved", "Pending review", "Needs correction", "Rejected", "Not submitted"
 }
 
 public class CaseDetailApprovalStepDto

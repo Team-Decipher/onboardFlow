@@ -20,6 +20,7 @@ using OnboardFlow.Api.Models;
 using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Approvals.DTOs;
 using OnboardFlow.Api.Modules.Approvals.Services;
+using OnboardFlow.Api.Modules.Approvals.Validators;
 using OnboardFlow.Api.Modules.Documents.Application.Abstractions;
 using OnboardFlow.Api.Modules.Documents.Application.Services;
 using OnboardFlow.Api.Modules.Documents.Application.Storage;
@@ -228,7 +229,8 @@ public class ApprovalRoutingTests
         AppDbContext appDb,
         DocumentsDbContext docsDb,
         User actingClient,
-        OnboardingCase caseEntity)
+        OnboardingCase caseEntity,
+        FakeFileStorage? storage = null)
     {
         var principal = CreatePrincipal(actingClient.Id, actingClient.FullName, actingClient.Email, AppRoles.Client, caseEntity.ClientOrganisationId);
         var httpContextAccessor = new HttpContextAccessor
@@ -242,7 +244,7 @@ public class ApprovalRoutingTests
 
         return new DocumentService(
             docsDb,
-            new FakeFileStorage(),
+            storage ?? new FakeFileStorage(),
             new PassThroughFileValidator(),
             new CaseAccessAdapter(appDb),
             new FakeCurrentUser { UserId = actingClient.Id, Role = AppRoles.Client },
@@ -297,6 +299,112 @@ public class ApprovalRoutingTests
         Assert.NotNull(updatedItem);
         Assert.Equal("In review", updatedItem!.Status);
         Assert.Equal("business-registration.pdf", updatedItem.UploadedFileName);
+    }
+
+    [Fact]
+    public async Task CorrectedUpload_PreservesRejectedVersionAndRoutesNewVersionForReview()
+    {
+        await using var appDb = CreateAppDb();
+        await using var docsDb = CreateDocumentsDb();
+        var (_, clientUser, _, reviewerUser, _, caseEntity, item, _, _) =
+            await SeedScenarioAsync(appDb);
+        var storage = new FakeFileStorage();
+        var docService = CreateIntegratedDocumentService(
+            appDb,
+            docsDb,
+            clientUser,
+            caseEntity,
+            storage);
+
+        var originalBytes = Encoding.UTF8.GetBytes("original-document-version");
+        await using var originalStream = new MemoryStream(originalBytes);
+        var firstUpload = await docService.UploadAsync(new UploadDocumentCommand(
+            caseEntity.Id,
+            item.Id,
+            "registration-original.pdf",
+            "application/pdf",
+            originalBytes.Length,
+            originalStream));
+        Assert.True(firstUpload.IsSuccess);
+        Assert.True(firstUpload.Value!.Routed);
+
+        var originalVersion = await docsDb.DocumentVersions.SingleAsync();
+        var originalBlob = storage.Blobs[originalVersion.BlobName];
+        const string correctionReason = "The signatory date is missing.";
+        var decisionService = new ApprovalDecisionService(
+            appDb,
+            returnValidator: new ReturnForCorrectionRequestValidator());
+        var returned = await decisionService.ReturnForCorrectionAsync(
+            firstUpload.Value.DocumentId,
+            reviewerUser.Id,
+            reviewerUser.FullName,
+            reviewerUser.Email,
+            reviewerUser.Role,
+            new ReturnForCorrectionRequestDto { Reason = correctionReason });
+        Assert.Equal(ApprovalDecisionOutcome.Succeeded, returned.Outcome);
+
+        var originalStep = await appDb.ApprovalSteps.SingleAsync();
+        Assert.Equal(ApprovalStepStatus.Rejected, originalStep.Status);
+        Assert.Equal(correctionReason, originalStep.DecisionComment);
+        Assert.Equal(OnboardingItemStatuses.NeedsCorrection, item.Status);
+
+        var correctedBytes = Encoding.UTF8.GetBytes("corrected-document-version");
+        await using var correctedStream = new MemoryStream(correctedBytes);
+        var correctedUpload = await docService.UploadAsync(new UploadDocumentCommand(
+            caseEntity.Id,
+            item.Id,
+            "registration-corrected.pdf",
+            "application/pdf",
+            correctedBytes.Length,
+            correctedStream));
+
+        Assert.True(correctedUpload.IsSuccess);
+        Assert.Equal(firstUpload.Value.DocumentId, correctedUpload.Value!.DocumentId);
+        Assert.Equal(2, correctedUpload.Value.VersionNumber);
+        Assert.True(correctedUpload.Value.Routed);
+        Assert.Equal("In review", correctedUpload.Value.ItemStatus);
+        Assert.Equal(originalBlob, storage.Blobs[originalVersion.BlobName]);
+        Assert.Equal(1, await docsDb.Documents.CountAsync());
+        Assert.Equal(2, await docsDb.DocumentVersions.CountAsync());
+
+        var correctedVersion = await docsDb.DocumentVersions.SingleAsync(v => v.VersionNumber == 2);
+        var steps = await appDb.ApprovalSteps.ToListAsync();
+        Assert.Equal(2, steps.Count);
+        var rejectedStep = Assert.Single(steps, s => s.DocumentVersionId == originalVersion.Id);
+        var pendingStep = Assert.Single(steps, s => s.DocumentVersionId == correctedVersion.Id);
+        Assert.Equal(ApprovalStepStatus.Rejected, rejectedStep.Status);
+        Assert.Equal(ApprovalStepStatus.Pending, pendingStep.Status);
+        Assert.Equal(2, pendingStep.DocumentVersionNumber);
+        Assert.Equal(reviewerUser.Id, pendingStep.ReviewerId);
+
+        var caseService = new OnboardingCaseService(appDb, new DocumentReader(docsDb));
+        var correctionDetail = await caseService.GetCaseByIdAsync(caseEntity.Id);
+        var correctionItem = correctionDetail!.Items.Single(i => i.Id == item.Id);
+        Assert.Equal(correctionReason, correctionItem.RejectionComment);
+        Assert.Equal(reviewerUser.FullName, correctionItem.RejectionReviewerName);
+        Assert.NotNull(correctionItem.RejectionReviewedAtUtc);
+        Assert.Equal(ApprovalStepStatus.Pending.ToString(), correctionItem.CurrentApprovalStep!.Status);
+
+        var approvalResult = await new ApprovalService(appDb).ApproveStepAsync(
+            new ApproveStepCommand(
+                pendingStep.Id,
+                reviewerUser.Id,
+                "Corrected version verified.",
+                reviewerUser.FullName,
+                reviewerUser.Email,
+                reviewerUser.Role));
+        Assert.Equal(ApproveStepOutcome.Approved, approvalResult.Outcome);
+        Assert.Equal(OnboardingItemStatuses.Approved, approvalResult.Response!.ChecklistItemStatus);
+
+        var updatedItem = await appDb.OnboardingCaseItems.SingleAsync(i => i.Id == item.Id);
+        Assert.Equal(OnboardingItemStatuses.Approved, updatedItem.Status);
+        Assert.Equal("registration-corrected.pdf", updatedItem.UploadedFileName);
+
+        var approvedDetail = await caseService.GetCaseByIdAsync(caseEntity.Id);
+        Assert.Equal(1, approvedDetail!.ApprovedCount);
+        Assert.Equal(3, approvedDetail.TotalRequiredCount);
+        Assert.Equal(33, approvedDetail.ProgressPercentage);
+        Assert.Equal(correctionReason, approvedDetail.Items.Single(i => i.Id == item.Id).RejectionComment);
     }
 
     [Fact]

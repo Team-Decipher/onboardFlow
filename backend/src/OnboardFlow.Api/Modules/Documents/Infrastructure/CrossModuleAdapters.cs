@@ -49,6 +49,13 @@ public sealed class CaseAccessAdapter : ICaseAccess
         _appDb.OnboardingCaseItems
             .AsNoTracking()
             .AnyAsync(i => i.Id == checklistItemId && i.OnboardingCaseId == caseId, ct);
+
+    public Task<string?> GetChecklistItemStatusAsync(Guid checklistItemId, CancellationToken ct = default) =>
+        _appDb.OnboardingCaseItems
+            .AsNoTracking()
+            .Where(i => i.Id == checklistItemId)
+            .Select(i => i.Status)
+            .FirstOrDefaultAsync(ct);
 }
 
 public sealed class ChecklistItemReaderAdapter : IChecklistItemReader
