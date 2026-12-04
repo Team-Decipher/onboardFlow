@@ -209,7 +209,7 @@ export default function ClientDocumentsPage() {
                         Not uploaded yet
                       </p>
                     )}
-                    {rejectionComment && (
+                    {canUploadCorrection && rejectionComment && (
                       <div className="rounded-xl bg-amber-950/60 border border-amber-700/60 px-3 py-2 text-xs text-amber-100">
                         <span className="font-semibold">
                           Reviewer feedback
