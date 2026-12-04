@@ -100,6 +100,7 @@ public class CaseRepository : ICaseRepository
     {
         return await _context.ApprovalSteps
             .Include(s => s.Reviewer)
+            .Include(s => s.CaseChecklistItem)
             .Where(s => s.OnboardingCaseId == caseId)
             .OrderBy(s => s.SequenceOrder)
             .AsNoTracking()
