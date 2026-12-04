@@ -9,6 +9,7 @@ import {
   ReassignPendingReviewCard,
   PendingReviewStepItem,
   isReassignablePendingStatus,
+  isNonPendingItemStatus,
 } from "@/features/approvals/components/ReassignPendingReviewCard";
 
 export interface CaseDetailChecklistItem {
@@ -243,7 +244,14 @@ function CaseDetailContent() {
   }
 
   const pendingApprovalSteps: PendingReviewStepItem[] = caseData.approvalSteps
-    .filter((s) => isReassignablePendingStatus(s.status))
+    .filter((s) => {
+      if (!isReassignablePendingStatus(s.status)) return false;
+      if (!s.caseChecklistItemId) return true;
+      const linkedItem = caseData.checklistItems.find(
+        (item) => item.id === s.caseChecklistItemId
+      );
+      return !linkedItem || !isNonPendingItemStatus(linkedItem.status);
+    })
     .map((s) => ({
       id: s.id,
       label: s.documentName ? `${s.documentName} (${s.step})` : s.step,

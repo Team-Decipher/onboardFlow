@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -16,28 +17,7 @@ namespace OnboardFlow.Api.Modules.Approvals.Services;
 /// </summary>
 public sealed class ApprovalReassignmentService : IApprovalReassignmentService
 {
-    private readonly IApprovalReassignmentRepository _repository;
-    private readonly TimeProvider _timeProvider;
-
-    public ApprovalReassignmentService(
-        IApprovalReassignmentRepository repository,
-        TimeProvider? timeProvider = null)
-    {
-        _repository = repository;
-        _timeProvider = timeProvider ?? TimeProvider.System;
-    }
-
-    public async Task<IReadOnlyList<ActiveReviewerOptionDto>> GetActiveReviewersAsync(CancellationToken ct = default)
-    {
-        var reviewers = await _repository.GetActiveReviewersAsync(ct);
-        return reviewers.Select(u => new ActiveReviewerOptionDto
-        {
-            Id = u.Id,
-            FullName = u.FullName,
-            Email = u.Email,
-            Role = u.Role
-        }).ToList();
-    }
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> InMemoryStepLocks = new();
 
     private static readonly HashSet<string> ReassignablePendingStatuses = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -62,6 +42,180 @@ public sealed class ApprovalReassignmentService : IApprovalReassignmentService
         "Reassigned"
     };
 
+    private readonly IApprovalReassignmentRepository _repository;
+    private readonly TimeProvider _timeProvider;
+
+    public ApprovalReassignmentService(
+        IApprovalReassignmentRepository repository,
+        TimeProvider? timeProvider = null)
+    {
+        _repository = repository;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    public async Task<IReadOnlyList<ActiveReviewerOptionDto>> GetActiveReviewersAsync(CancellationToken ct = default)
+    {
+        var reviewers = await _repository.GetActiveReviewersAsync(ct);
+        return reviewers.Select(u => new ActiveReviewerOptionDto
+        {
+            Id = u.Id,
+            FullName = u.FullName,
+            Email = u.Email,
+            Role = u.Role
+        }).ToList();
+    }
+
+    public async Task<ReassignReviewerResult> ReassignReviewerAsync(
+        ReassignReviewerCommand command,
+        CancellationToken ct = default)
+    {
+        if (command.NewReviewerId == Guid.Empty)
+        {
+            return ValidationFailed("A replacement reviewer must be selected.");
+        }
+
+        if (_repository.IsRelationalDatabase)
+        {
+            return await ReassignRelationalAsync(command, ct);
+        }
+
+        return await ReassignNonRelationalAsync(command, ct);
+    }
+
+    private async Task<ReassignReviewerResult> ReassignRelationalAsync(
+        ReassignReviewerCommand command,
+        CancellationToken ct)
+    {
+        await using var transaction = await _repository.BeginTransactionAsync(ct);
+
+        var step = await _repository.GetApprovalStepWithDetailsAsync(command.ApprovalStepId, ct);
+        var newReviewer = await _repository.GetUserByIdAsync(command.NewReviewerId, ct);
+
+        var validationFailure = ValidateReassignment(step, newReviewer, command.ApprovalStepId);
+        if (validationFailure is not null)
+        {
+            await transaction.RollbackAsync(ct);
+            return validationFailure;
+        }
+
+        var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
+        var previousReviewerId = step!.ReviewerId;
+        var previousReviewerName = step.Reviewer?.FullName ?? "Unassigned";
+
+        var updated = await _repository.TryConditionalReassignStepAsync(
+            step.Id,
+            previousReviewerId,
+            newReviewer!.Id,
+            utcNow,
+            ct);
+
+        if (!updated)
+        {
+            await transaction.RollbackAsync(ct);
+            return ConflictResult("This approval step was modified or reassigned concurrently. Please refresh and try again.");
+        }
+
+        if (step.CaseChecklistItem is not null)
+        {
+            await _repository.UpdateChecklistItemReviewerAsync(
+                step.CaseChecklistItem.Id,
+                newReviewer.Id,
+                newReviewer.FullName,
+                utcNow,
+                ct);
+        }
+
+        await AddReassignmentAuditAsync(step, previousReviewerName, newReviewer, command, utcNow, ct);
+        await _repository.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+
+        return SucceededResult(step, previousReviewerId, previousReviewerName, newReviewer, utcNow);
+    }
+
+    private async Task<ReassignReviewerResult> ReassignNonRelationalAsync(
+        ReassignReviewerCommand command,
+        CancellationToken ct)
+    {
+        var stepLock = InMemoryStepLocks.GetOrAdd(command.ApprovalStepId, _ => new SemaphoreSlim(1, 1));
+        await stepLock.WaitAsync(ct);
+        try
+        {
+            var step = await _repository.GetApprovalStepWithDetailsAsync(command.ApprovalStepId, ct);
+            var newReviewer = await _repository.GetUserByIdAsync(command.NewReviewerId, ct);
+
+            var validationFailure = ValidateReassignment(step, newReviewer, command.ApprovalStepId);
+            if (validationFailure is not null)
+            {
+                return validationFailure;
+            }
+
+            var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
+            var previousReviewerId = step!.ReviewerId;
+            var previousReviewerName = step.Reviewer?.FullName ?? "Unassigned";
+
+            step.ReviewerId = newReviewer!.Id;
+            step.UpdatedAtUtc = utcNow;
+
+            if (step.CaseChecklistItem is not null)
+            {
+                step.CaseChecklistItem.AssignedReviewerId = newReviewer.Id;
+                step.CaseChecklistItem.ReviewerName = newReviewer.FullName;
+                step.CaseChecklistItem.UpdatedAtUtc = utcNow;
+            }
+
+            await AddReassignmentAuditAsync(step, previousReviewerName, newReviewer, command, utcNow, ct);
+            await _repository.SaveChangesAsync(ct);
+
+            return SucceededResult(step, previousReviewerId, previousReviewerName, newReviewer, utcNow);
+        }
+        finally
+        {
+            stepLock.Release();
+        }
+    }
+
+    private static ReassignReviewerResult? ValidateReassignment(
+        ApprovalStep? step,
+        User? newReviewer,
+        Guid approvalStepId)
+    {
+        if (step is null)
+        {
+            return new ReassignReviewerResult
+            {
+                Outcome = ReassignReviewerOutcome.NotFound,
+                Message = $"Approval step '{approvalStepId}' was not found."
+            };
+        }
+
+        if (!IsReassignableStep(step))
+        {
+            return ConflictResult($"Only Pending approval steps can be reassigned. Current status is '{step.Status}'.");
+        }
+
+        if (newReviewer is null)
+        {
+            return ValidationFailed("Selected reviewer does not exist.");
+        }
+
+        if (!newReviewer.IsActive)
+        {
+            return ValidationFailed($"Selected reviewer '{newReviewer.FullName}' is inactive and cannot be assigned.");
+        }
+
+        if (!string.Equals(newReviewer.Role, AppRoles.Reviewer, StringComparison.OrdinalIgnoreCase))
+        {
+            return ValidationFailed($"Selected user '{newReviewer.FullName}' is not a Reviewer.");
+        }
+
+        if (newReviewer.Id == step.ReviewerId)
+        {
+            return ValidationFailed($"'{newReviewer.FullName}' is already assigned to this review step.");
+        }
+
+        return null;
+    }
+
     private static bool IsReassignableStep(ApprovalStep step)
     {
         if (!ReassignablePendingStatuses.Contains(step.Status.ToString()))
@@ -79,93 +233,18 @@ public sealed class ApprovalReassignmentService : IApprovalReassignmentService
         return true;
     }
 
-    public async Task<ReassignReviewerResult> ReassignReviewerAsync(
+    private Task AddReassignmentAuditAsync(
+        ApprovalStep step,
+        string previousReviewerName,
+        User newReviewer,
         ReassignReviewerCommand command,
-        CancellationToken ct = default)
+        DateTime utcNow,
+        CancellationToken ct)
     {
-        if (command.NewReviewerId == Guid.Empty)
-        {
-            return new ReassignReviewerResult
-            {
-                Outcome = ReassignReviewerOutcome.ValidationFailed,
-                Message = "A replacement reviewer must be selected."
-            };
-        }
-
-        var step = await _repository.GetApprovalStepWithDetailsAsync(command.ApprovalStepId, ct);
-        if (step is null)
-        {
-            return new ReassignReviewerResult
-            {
-                Outcome = ReassignReviewerOutcome.NotFound,
-                Message = $"Approval step '{command.ApprovalStepId}' was not found."
-            };
-        }
-
-        if (!IsReassignableStep(step))
-        {
-            return new ReassignReviewerResult
-            {
-                Outcome = ReassignReviewerOutcome.Conflict,
-                Message = $"Only Pending approval steps can be reassigned. Current status is '{step.Status}'."
-            };
-        }
-
-        var newReviewer = await _repository.GetUserByIdAsync(command.NewReviewerId, ct);
-        if (newReviewer is null)
-        {
-            return new ReassignReviewerResult
-            {
-                Outcome = ReassignReviewerOutcome.ValidationFailed,
-                Message = "Selected reviewer does not exist."
-            };
-        }
-
-        if (!newReviewer.IsActive)
-        {
-            return new ReassignReviewerResult
-            {
-                Outcome = ReassignReviewerOutcome.ValidationFailed,
-                Message = $"Selected reviewer '{newReviewer.FullName}' is inactive and cannot be assigned."
-            };
-        }
-
-        if (!string.Equals(newReviewer.Role, AppRoles.Reviewer, StringComparison.OrdinalIgnoreCase))
-        {
-            return new ReassignReviewerResult
-            {
-                Outcome = ReassignReviewerOutcome.ValidationFailed,
-                Message = $"Selected user '{newReviewer.FullName}' is not a Reviewer."
-            };
-        }
-
-        if (newReviewer.Id == step.ReviewerId)
-        {
-            return new ReassignReviewerResult
-            {
-                Outcome = ReassignReviewerOutcome.ValidationFailed,
-                Message = $"'{newReviewer.FullName}' is already assigned to this review step."
-            };
-        }
-
-        var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
-        var previousReviewerId = step.ReviewerId;
-        var previousReviewerName = step.Reviewer?.FullName ?? "Unassigned";
-
-        step.ReviewerId = newReviewer.Id;
-        step.UpdatedAtUtc = utcNow;
-
-        if (step.CaseChecklistItem is not null)
-        {
-            step.CaseChecklistItem.AssignedReviewerId = newReviewer.Id;
-            step.CaseChecklistItem.ReviewerName = newReviewer.FullName;
-            step.CaseChecklistItem.UpdatedAtUtc = utcNow;
-        }
-
         var documentName = step.CaseChecklistItem?.DocumentName ?? "Document review";
         var actorDisplay = command.ActorName ?? command.ActorEmail ?? "System";
 
-        await _repository.AddAuditEntryAsync(new AuditEntry
+        return _repository.AddAuditEntryAsync(new AuditEntry
         {
             Action = "REVIEWER_REASSIGNED",
             ActorId = command.ActorUserId?.ToString(),
@@ -178,25 +257,40 @@ public sealed class ApprovalReassignmentService : IApprovalReassignmentService
             Details = $"Reassigned {documentName} review from {previousReviewerName} to {newReviewer.FullName}.",
             TimestampUtc = utcNow
         }, ct);
-
-        await _repository.SaveChangesAsync(ct);
-
-        return new ReassignReviewerResult
-        {
-            Outcome = ReassignReviewerOutcome.Succeeded,
-            Message = $"Review step reassigned from {previousReviewerName} to {newReviewer.FullName}.",
-            Response = new ReassignReviewerResponseDto
-            {
-                ApprovalStepId = step.Id,
-                OnboardingCaseId = step.OnboardingCaseId,
-                CaseChecklistItemId = step.CaseChecklistItemId,
-                PreviousReviewerId = previousReviewerId,
-                PreviousReviewerName = previousReviewerName,
-                NewReviewerId = newReviewer.Id,
-                NewReviewerName = newReviewer.FullName,
-                Status = step.Status.ToString(),
-                ReassignedAtUtc = utcNow
-            }
-        };
     }
+
+    private static ReassignReviewerResult ValidationFailed(string message) => new()
+    {
+        Outcome = ReassignReviewerOutcome.ValidationFailed,
+        Message = message
+    };
+
+    private static ReassignReviewerResult ConflictResult(string message) => new()
+    {
+        Outcome = ReassignReviewerOutcome.Conflict,
+        Message = message
+    };
+
+    private static ReassignReviewerResult SucceededResult(
+        ApprovalStep step,
+        Guid previousReviewerId,
+        string previousReviewerName,
+        User newReviewer,
+        DateTime utcNow) => new()
+    {
+        Outcome = ReassignReviewerOutcome.Succeeded,
+        Message = $"Review step reassigned from {previousReviewerName} to {newReviewer.FullName}.",
+        Response = new ReassignReviewerResponseDto
+        {
+            ApprovalStepId = step.Id,
+            OnboardingCaseId = step.OnboardingCaseId,
+            CaseChecklistItemId = step.CaseChecklistItemId,
+            PreviousReviewerId = previousReviewerId,
+            PreviousReviewerName = previousReviewerName,
+            NewReviewerId = newReviewer.Id,
+            NewReviewerName = newReviewer.FullName,
+            Status = step.Status.ToString(),
+            ReassignedAtUtc = utcNow
+        }
+    };
 }

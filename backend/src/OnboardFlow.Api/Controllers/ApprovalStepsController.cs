@@ -112,12 +112,16 @@ public sealed class ApprovalStepsController : ControllerBase
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Reassignment service is not configured." });
         }
 
+        if (!TryGetAuthenticatedUserId(out var actorUserId))
+        {
+            return Unauthorized(new { message = "Authenticated user identity could not be resolved." });
+        }
+
         if (request is null || request.NewReviewerId == Guid.Empty)
         {
             return BadRequest(new { message = "A replacement reviewer must be selected." });
         }
 
-        TryGetAuthenticatedUserId(out var actorUserId);
         var actorName = User?.FindFirstValue(ClaimTypes.Name) ?? User?.FindFirstValue("name");
         var actorEmail = User?.FindFirstValue(ClaimTypes.Email) ?? User?.FindFirstValue("email");
         var actorRole = User?.FindFirstValue(ClaimTypes.Role) ?? User?.FindFirstValue("role");
@@ -125,7 +129,7 @@ public sealed class ApprovalStepsController : ControllerBase
         var command = new ReassignReviewerCommand(
             ApprovalStepId: stepId,
             NewReviewerId: request.NewReviewerId,
-            ActorUserId: actorUserId == Guid.Empty ? null : actorUserId,
+            ActorUserId: actorUserId,
             ActorName: actorName,
             ActorEmail: actorEmail,
             ActorRole: actorRole);

@@ -27,6 +27,8 @@ const NON_PENDING_ITEM_STATUSES = new Set([
   "missing",
   "needs correction",
   "needscorrection",
+  "skipped",
+  "reassigned",
 ]);
 
 export function isReassignablePendingStatus(status?: string | null): boolean {

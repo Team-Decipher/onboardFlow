@@ -274,4 +274,27 @@ public class ReviewerReassignmentTests
         var conflict = Assert.IsType<ConflictObjectResult>(result.Result);
         Assert.Equal(StatusCodes.Status409Conflict, conflict.StatusCode);
     }
+
+    [Fact]
+    public async Task ReassignReviewer_ReturnsUnauthorized_WhenUserIdClaimIsMissing()
+    {
+        var (db, controller) = CreateControllerWithDb();
+        var (_, _, step, _, newReviewer, _, _) = await SeedScenarioAsync(db, ApprovalStepStatus.Pending);
+
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim(ClaimTypes.Role, AppRoles.OnboardingManager)
+                }, "TestAuth"))
+            }
+        };
+
+        var result = await controller.ReassignReviewer(step.Id, new ReassignReviewerRequestDto { NewReviewerId = newReviewer.Id });
+
+        var unauthorized = Assert.IsType<UnauthorizedObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status401Unauthorized, unauthorized.StatusCode);
+    }
 }
