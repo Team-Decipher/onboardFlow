@@ -16,10 +16,14 @@ namespace OnboardFlow.Api.Controllers;
 public sealed class ApprovalStepsController : ControllerBase
 {
     private readonly IApprovalService _approvalService;
+    private readonly IApprovalReassignmentService? _reassignmentService;
 
-    public ApprovalStepsController(IApprovalService approvalService)
+    public ApprovalStepsController(
+        IApprovalService approvalService,
+        IApprovalReassignmentService? reassignmentService = null)
     {
         _approvalService = approvalService;
+        _reassignmentService = reassignmentService;
     }
 
     /// <summary>
@@ -62,6 +66,77 @@ public sealed class ApprovalStepsController : ControllerBase
             ApproveStepOutcome.Approved => Ok(result.Response),
             ApproveStepOutcome.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { message = result.Message }),
             ApproveStepOutcome.Conflict => Conflict(new { message = result.Message }),
+            _ => NotFound(new { message = result.Message })
+        };
+    }
+
+    /// <summary>
+    /// GET /api/approval-steps/reviewers
+    /// US-33: Returns active users with the Reviewer role eligible for task reassignment.
+    /// </summary>
+    [HttpGet("api/approval-steps/reviewers")]
+    [Authorize(Roles = $"{AppRoles.Administrator},{AppRoles.OnboardingManager}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetActiveReviewers(CancellationToken ct = default)
+    {
+        if (_reassignmentService is null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Reassignment service is not configured." });
+        }
+
+        var reviewers = await _reassignmentService.GetActiveReviewersAsync(ct);
+        return Ok(reviewers);
+    }
+
+    /// <summary>
+    /// POST /api/approval-steps/{stepId}/reassign
+    /// US-33: Reassigns a Pending approval step to another active Reviewer and writes an audit entry.
+    /// </summary>
+    [HttpPost("api/approval-steps/{stepId:guid}/reassign")]
+    [Authorize(Roles = $"{AppRoles.Administrator},{AppRoles.OnboardingManager}")]
+    [ProducesResponseType(typeof(ReassignReviewerResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ReassignReviewerResponseDto>> ReassignReviewer(
+        Guid stepId,
+        [FromBody] ReassignReviewerRequestDto? request,
+        CancellationToken ct = default)
+    {
+        if (_reassignmentService is null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Reassignment service is not configured." });
+        }
+
+        if (request is null || request.NewReviewerId == Guid.Empty)
+        {
+            return BadRequest(new { message = "A replacement reviewer must be selected." });
+        }
+
+        TryGetAuthenticatedUserId(out var actorUserId);
+        var actorName = User?.FindFirstValue(ClaimTypes.Name) ?? User?.FindFirstValue("name");
+        var actorEmail = User?.FindFirstValue(ClaimTypes.Email) ?? User?.FindFirstValue("email");
+        var actorRole = User?.FindFirstValue(ClaimTypes.Role) ?? User?.FindFirstValue("role");
+
+        var command = new ReassignReviewerCommand(
+            ApprovalStepId: stepId,
+            NewReviewerId: request.NewReviewerId,
+            ActorUserId: actorUserId == Guid.Empty ? null : actorUserId,
+            ActorName: actorName,
+            ActorEmail: actorEmail,
+            ActorRole: actorRole);
+
+        var result = await _reassignmentService.ReassignReviewerAsync(command, ct);
+
+        return result.Outcome switch
+        {
+            ReassignReviewerOutcome.Succeeded => Ok(result.Response),
+            ReassignReviewerOutcome.ValidationFailed => BadRequest(new { message = result.Message }),
+            ReassignReviewerOutcome.Conflict => Conflict(new { message = result.Message }),
             _ => NotFound(new { message = result.Message })
         };
     }

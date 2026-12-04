@@ -10,6 +10,7 @@ using OnboardFlow.Api.Data;
 using OnboardFlow.Api.Models;
 using FluentValidation;
 using OnboardFlow.Api.Modules.Approvals.DTOs;
+using OnboardFlow.Api.Modules.Approvals.Repositories;
 using OnboardFlow.Api.Modules.Approvals.Services;
 using OnboardFlow.Api.Modules.Approvals.Validators;
 using OnboardFlow.Api.Modules.Cases.Repositories;
@@ -84,6 +85,8 @@ builder.Services.AddScoped<IValidator<RejectDocumentRequestDto>, RejectDocumentR
 builder.Services.AddScoped<IValidator<ReturnForCorrectionRequestDto>, ReturnForCorrectionRequestValidator>();
 builder.Services.AddScoped<IApprovalDecisionService, ApprovalDecisionService>();
 builder.Services.AddScoped<IApprovalService, ApprovalService>();
+builder.Services.AddScoped<IApprovalReassignmentRepository, ApprovalReassignmentRepository>();
+builder.Services.AddScoped<IApprovalReassignmentService, ApprovalReassignmentService>();
 builder.Services.AddScoped<IDocumentApprovalRouter, DocumentApprovalRouterAdapter>();
 builder.Services.AddScoped<IDocumentService, DocumentService>();
 builder.Services.AddScoped<HardRequestLimitFilter>();

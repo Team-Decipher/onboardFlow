@@ -13,6 +13,12 @@ import {
 import { CaseRoutingWarningBanner } from "@/features/approvals/components/CaseRoutingWarningBanner";
 import { ReviewerCell } from "@/features/approvals/components/ReviewerCell";
 import { ItemActionCell } from "@/features/approvals/components/ItemActionCell";
+import {
+  ReassignPendingReviewCard,
+  PendingReviewStepItem,
+  isReassignablePendingStatus,
+  isNonPendingItemStatus,
+} from "@/features/approvals/components/ReassignPendingReviewCard";
 
 function CaseDetailContent() {
   const router = useRouter();
@@ -363,6 +369,31 @@ function CaseDetailContent() {
                       </table>
                     </div>
                   </div>
+
+                  <ReassignPendingReviewCard
+                    pendingSteps={caseData.items
+                      .filter(
+                        (item): item is OnboardingCaseItem & {
+                          currentApprovalStep: NonNullable<OnboardingCaseItem["currentApprovalStep"]>;
+                        } =>
+                          Boolean(
+                            item.currentApprovalStep &&
+                              isReassignablePendingStatus(item.currentApprovalStep.status) &&
+                              !isNonPendingItemStatus(item.status)
+                          )
+                      )
+                      .map((item): PendingReviewStepItem => ({
+                        id: item.currentApprovalStep.id,
+                        label: `${item.documentName} (Step ${item.currentApprovalStep.sequenceOrder})`,
+                        currentReviewerName:
+                          item.currentApprovalStep.reviewerName || item.reviewerName || "Unassigned",
+                        currentReviewerId: item.currentApprovalStep.reviewerId,
+                      }))}
+                    onReassigned={(msg) => {
+                      setActionNotice(msg);
+                      setReloadNonce((n) => n + 1);
+                    }}
+                  />
                 </div>
               )}
 

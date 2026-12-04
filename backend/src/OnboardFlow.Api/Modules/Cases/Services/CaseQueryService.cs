@@ -197,13 +197,18 @@ public class CaseQueryService : ICaseQueryService
                 var stepStatus = step.Status switch
                 {
                     Modules.Approvals.Domain.ApprovalStepStatus.Approved => "Approved",
+                    Modules.Approvals.Domain.ApprovalStepStatus.Rejected => "Rejected",
                     Modules.Approvals.Domain.ApprovalStepStatus.Pending => "Pending review",
+                    Modules.Approvals.Domain.ApprovalStepStatus.Skipped => "Skipped",
+                    Modules.Approvals.Domain.ApprovalStepStatus.Reassigned => "Reassigned",
                     _ => "Awaiting prior step"
                 };
 
                 approvalSteps.Add(new CaseDetailApprovalStepDto
                 {
                     Id = step.Id,
+                    CaseChecklistItemId = step.CaseChecklistItemId,
+                    DocumentName = step.CaseChecklistItem?.DocumentName,
                     Step = stepName,
                     Reviewer = step.Reviewer?.FullName ?? "Unassigned",
                     ReviewerId = step.ReviewerId,

@@ -43,6 +43,8 @@ public class CaseDetailChecklistItemDto
 public class CaseDetailApprovalStepDto
 {
     public Guid Id { get; set; }
+    public Guid? CaseChecklistItemId { get; set; }
+    public string? DocumentName { get; set; }
     public string Step { get; set; } = string.Empty; // "Legal Review", "Finance Review", "Final Approval"
     public string Reviewer { get; set; } = string.Empty; // "Rowan Ellis", "Taylor Brooks", "Morgan Bell"
     public Guid? ReviewerId { get; set; }
