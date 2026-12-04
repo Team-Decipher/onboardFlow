@@ -338,6 +338,35 @@ function ReviewDocumentDetailContent() {
                     {!isAlreadyApproved && (
                       <button
                         type="button"
+                        disabled={isApproving}
+                        onClick={() => {
+                          if (isAlreadyApproved || isApproving) return;
+                          const stepId = approvalStepId ?? "";
+                          const trimmed = reviewComment.trim();
+                          if (typeof window !== "undefined" && stepId) {
+                            if (trimmed) {
+                              sessionStorage.setItem(
+                                `onboardflow_return_draft_${stepId}`,
+                                trimmed
+                              );
+                            } else {
+                              sessionStorage.removeItem(
+                                `onboardflow_return_draft_${stepId}`
+                              );
+                            }
+                          }
+                          router.push(
+                            `/review-queue/${encodeURIComponent(stepId)}/return-for-correction`
+                          );
+                        }}
+                        className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        Return for correction
+                      </button>
+                    )}
+                    {!isAlreadyApproved && (
+                      <button
+                        type="button"
                         onClick={handleOpenConfirm}
                         disabled={isApproving}
                         className="w-full py-2.5 px-4 rounded-xl bg-[#0b7c74] hover:bg-[#096b64] disabled:bg-[#0b7c74]/55 text-white text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2"
@@ -380,7 +409,7 @@ function ReviewDocumentDetailContent() {
                     <p className="text-[11px] text-slate-400 text-center">
                       {isAlreadyApproved
                         ? "This approval step has been completed."
-                        : "Approve or reject this document using the decision actions above."}
+                        : "Approve, return for correction, or reject this document using the decision actions above."}
                     </p>
                   </div>
 

@@ -330,6 +330,7 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
                 (docMeta?.CurrentVersionId is null || !s.DocumentVersionId.HasValue || s.DocumentVersionId == docMeta.CurrentVersionId));
 
             var latestStep = activeStep ?? itemSteps?.FirstOrDefault();
+            var latestRejectedStep = itemSteps?.FirstOrDefault(s => s.Status == ApprovalStepStatus.Rejected);
 
             if (docMeta is not null && string.IsNullOrWhiteSpace(itemDto.UploadedFileName))
             {
@@ -354,8 +355,8 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             var isRejected =
                 itemDto.Status.Equals(OnboardingItemStatuses.Rejected, StringComparison.OrdinalIgnoreCase);
 
-            var isRouted = activeStep is not null || isInReviewOrApproved;
-            var isUnrouted = isUploaded && !isRouted && !isRejected && (docMeta is not null || !isNeedsCorrection);
+            var isRouted = activeStep is not null || isInReviewOrApproved || isRejected || isNeedsCorrection;
+            var isUnrouted = isUploaded && !isRouted;
 
             string? routingWarning = null;
             if (isUnrouted)
@@ -392,9 +393,9 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             itemDto.IsRouted = isRouted;
             itemDto.IsUnrouted = isUnrouted;
             itemDto.RoutingWarning = routingWarning;
-            itemDto.RejectionComment = latestStep?.Status == ApprovalStepStatus.Rejected
-                ? latestStep.DecisionComment
-                : null;
+            itemDto.RejectionComment = latestRejectedStep?.DecisionComment;
+            itemDto.RejectionReviewerName = latestRejectedStep?.Reviewer?.FullName;
+            itemDto.RejectionReviewedAtUtc = latestRejectedStep?.ReviewedAtUtc;
             itemDto.ReviewedAtUtc = latestStep?.ReviewedAtUtc;
             itemDto.CurrentApprovalStep = latestStep is not null ? MapToDto(latestStep, itemDto.ReviewerName) : null;
         }

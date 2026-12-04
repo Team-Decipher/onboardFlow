@@ -1,6 +1,19 @@
 @OnboardFlow.Api_HostAddress = http://localhost:5218
+@authToken = <paste-token-here>
+@targetId = <document-or-approval-step-id>
+@approvalStepId = <approval-step-id>
 
 GET {{OnboardFlow.Api_HostAddress}}/weatherforecast/
 Accept: application/json
 
 ###
+
+### Return a review step for correction
+POST {{OnboardFlow.Api_HostAddress}}/api/reviews/{{targetId}}/return-for-correction
+Authorization: Bearer {{authToken}}
+Content-Type: application/json
+
+{
+  "approvalStepId": "{{approvalStepId}}",
+  "reason": "Please provide a corrected document with the required information."
+}

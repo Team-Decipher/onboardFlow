@@ -423,4 +423,137 @@ public class RejectDocumentTests
         Assert.False(summaryDto.IsUnrouted);
         Assert.Empty(summaryDto.RoutingWarnings);
     }
+
+    [Fact]
+    public async Task ReturnForCorrection_WithValidReason_UpdatesStepItemAndAudit()
+    {
+        await using var appDb = CreateAppDb();
+        var (assignedReviewer, _, item, step, documentId) = await SeedPendingReviewAsync(appDb);
+        var controller = CreateController(appDb, assignedReviewer);
+        const string reason = "The signature page is missing the authorized signatory date.";
+
+        var actionResult = await controller.ReturnForCorrection(
+            documentId,
+            new ReturnForCorrectionRequestDto { Reason = $" {reason} " });
+
+        var okResult = Assert.IsType<OkObjectResult>(actionResult.Result);
+        var payload = Assert.IsType<ReturnForCorrectionResponseDto>(okResult.Value);
+        Assert.Equal(step.Id, payload.ApprovalStepId);
+        Assert.Equal(documentId, payload.DocumentId);
+        Assert.Equal(ApprovalStepStatus.Rejected.ToString(), payload.StepStatus);
+        Assert.Equal(OnboardingItemStatuses.NeedsCorrection, payload.ChecklistItemStatus);
+        Assert.Equal(reason, payload.Reason);
+        Assert.Equal(assignedReviewer.Id, payload.ReturnedById);
+        Assert.Equal("Amara Silva", payload.ReturnedByName);
+        Assert.Equal(FixedNowUtc.UtcDateTime, payload.ReturnedAtUtc);
+
+        var updatedStep = await appDb.ApprovalSteps.SingleAsync(s => s.Id == step.Id);
+        Assert.Equal(ApprovalStepStatus.Rejected, updatedStep.Status);
+        Assert.Equal(reason, updatedStep.DecisionComment);
+        Assert.Equal(FixedNowUtc.UtcDateTime, updatedStep.ReviewedAtUtc);
+
+        var updatedItem = await appDb.OnboardingCaseItems.SingleAsync(i => i.Id == item.Id);
+        Assert.Equal(OnboardingItemStatuses.NeedsCorrection, updatedItem.Status);
+
+        var audit = await appDb.AuditLogs.SingleAsync();
+        Assert.Equal("DocumentReturnedForCorrection", audit.Action);
+        Assert.Contains(reason, audit.Details);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task ReturnForCorrection_WithEmptyReason_Returns400WithoutChangingState(string? reason)
+    {
+        await using var appDb = CreateAppDb();
+        var (assignedReviewer, _, item, step, documentId) = await SeedPendingReviewAsync(appDb);
+        var controller = CreateController(appDb, assignedReviewer);
+
+        var actionResult = await controller.ReturnForCorrection(
+            documentId,
+            new ReturnForCorrectionRequestDto { Reason = reason });
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(actionResult.Result);
+        Assert.Equal(StatusCodes.Status400BadRequest, badRequest.StatusCode);
+        Assert.Equal(ApprovalStepStatus.Pending, (await appDb.ApprovalSteps.SingleAsync(s => s.Id == step.Id)).Status);
+        Assert.Equal(OnboardingItemStatuses.InReview, (await appDb.OnboardingCaseItems.SingleAsync(i => i.Id == item.Id)).Status);
+        Assert.Empty(appDb.AuditLogs);
+    }
+
+    [Fact]
+    public async Task ReturnForCorrection_WithReasonOver2000Characters_Returns400()
+    {
+        await using var appDb = CreateAppDb();
+        var (assignedReviewer, _, _, step, documentId) = await SeedPendingReviewAsync(appDb);
+        var controller = CreateController(appDb, assignedReviewer);
+
+        var actionResult = await controller.ReturnForCorrection(
+            documentId,
+            new ReturnForCorrectionRequestDto { Reason = new string('x', 2001) });
+
+        Assert.IsType<BadRequestObjectResult>(actionResult.Result);
+        Assert.Equal(ApprovalStepStatus.Pending, (await appDb.ApprovalSteps.SingleAsync(s => s.Id == step.Id)).Status);
+        Assert.Empty(appDb.AuditLogs);
+    }
+
+    [Fact]
+    public async Task ReturnForCorrection_ByDifferentReviewer_Returns403()
+    {
+        await using var appDb = CreateAppDb();
+        var (_, otherReviewer, _, step, documentId) = await SeedPendingReviewAsync(appDb);
+        var controller = CreateController(appDb, otherReviewer);
+
+        var actionResult = await controller.ReturnForCorrection(
+            documentId,
+            new ReturnForCorrectionRequestDto { Reason = "Please correct the document." });
+
+        var forbidden = Assert.IsType<ObjectResult>(actionResult.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, forbidden.StatusCode);
+        Assert.Equal(ApprovalStepStatus.Pending, (await appDb.ApprovalSteps.SingleAsync(s => s.Id == step.Id)).Status);
+        Assert.Empty(appDb.AuditLogs);
+    }
+
+    [Fact]
+    public async Task ReturnForCorrection_WhenDocumentNotFound_Returns404()
+    {
+        await using var appDb = CreateAppDb();
+        var (assignedReviewer, _, _, _, _) = await SeedPendingReviewAsync(appDb);
+        var controller = CreateController(appDb, assignedReviewer);
+
+        var actionResult = await controller.ReturnForCorrection(
+            Guid.NewGuid(),
+            new ReturnForCorrectionRequestDto { Reason = "Please correct the document." });
+
+        Assert.IsType<NotFoundObjectResult>(actionResult.Result);
+    }
+
+    [Theory]
+    [InlineData(ApprovalStepStatus.Approved)]
+    [InlineData(ApprovalStepStatus.Rejected)]
+    public async Task ReturnForCorrection_WhenStepAlreadyDecided_Returns409(ApprovalStepStatus status)
+    {
+        await using var appDb = CreateAppDb();
+        var (assignedReviewer, _, _, step, documentId) = await SeedPendingReviewAsync(appDb);
+        step.Status = status;
+        await appDb.SaveChangesAsync();
+        var controller = CreateController(appDb, assignedReviewer);
+
+        var actionResult = await controller.ReturnForCorrection(
+            documentId,
+            new ReturnForCorrectionRequestDto { Reason = "Please correct the document." });
+
+        Assert.IsType<ConflictObjectResult>(actionResult.Result);
+        Assert.Empty(appDb.AuditLogs);
+    }
+
+    [Fact]
+    public void ReturnForCorrection_EndpointRequiresReviewerRole()
+    {
+        var method = typeof(ApprovalsController).GetMethod(nameof(ApprovalsController.ReturnForCorrection));
+        var authorizeAttr = method?.GetCustomAttribute<AuthorizeAttribute>();
+
+        Assert.NotNull(authorizeAttr);
+        Assert.Equal(AppRoles.Reviewer, authorizeAttr!.Roles);
+    }
 }

@@ -396,6 +396,18 @@ function CaseDetailContent() {
                               </svg>
                               Pending review
                             </span>
+                          ) : item.status.trim().toLowerCase() === "needs correction" ||
+                            item.status.trim().toLowerCase() === "needscorrection" ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/60">
+                              <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
+                                <path
+                                  fillRule="evenodd"
+                                  d="M10 18a8 8 0 100-16 8 8 0 000 16zm0-12a.75.75 0 01.75.75v4a.75.75 0 01-1.5 0v-4A.75.75 0 0110 6zm0 8a1 1 0 100-2 1 1 0 000 2z"
+                                  clipRule="evenodd"
+                                />
+                              </svg>
+                              Needs correction
+                            </span>
                           ) : item.status === "Rejected" ? (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/60">
                               <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">

@@ -13,6 +13,7 @@ using OnboardFlow.Api.Modules.Documents.Application.Storage;
 using OnboardFlow.Api.Modules.Documents.Application.Validation;
 using OnboardFlow.Api.Modules.Documents.Domain;
 using OnboardFlow.Api.Modules.Documents.Infrastructure;
+using OnboardFlow.Api.Modules.Onboarding.Domain;
 
 namespace OnboardFlow.Api.Modules.Documents.Application.Services;
 
@@ -133,20 +134,39 @@ public sealed class DocumentService : IDocumentService
                 validation.ErrorMessage ?? "The uploaded file was rejected.");
         }
 
-        var alreadyExists = await _db.Documents
-            .AnyAsync(d => d.CaseId == command.CaseId && d.ChecklistItemId == command.ChecklistItemId, ct);
-        if (alreadyExists)
+        var itemStatus = await _caseAccess.GetChecklistItemStatusAsync(command.ChecklistItemId, ct);
+        if (itemStatus is null)
+        {
+            return DocumentOperationResult<UploadDocumentResponseDto>.Fail(
+                StatusCodes.Status404NotFound,
+                null,
+                "Not Found",
+                "Case or checklist item not found.");
+        }
+
+        var document = await _db.Documents
+            .Include(d => d.Versions)
+            .FirstOrDefaultAsync(
+                d => d.CaseId == command.CaseId && d.ChecklistItemId == command.ChecklistItemId,
+                ct);
+        var isReplacement = document is not null;
+        if (isReplacement &&
+            !string.Equals(itemStatus, OnboardingItemStatuses.NeedsCorrection, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(itemStatus, OnboardingItemStatuses.Rejected, StringComparison.OrdinalIgnoreCase))
         {
             return DocumentOperationResult<UploadDocumentResponseDto>.Fail(
                 StatusCodes.Status409Conflict,
-                "document_exists",
-                "Document Exists",
-                "A document was already uploaded for this checklist item.");
+                "document_not_replaceable",
+                "Document Cannot Be Replaced",
+                "A replacement can only be uploaded after the document is returned for correction or rejected.");
         }
 
-        var documentId = Guid.NewGuid();
+        var documentId = document?.Id ?? Guid.NewGuid();
+        var versionNumber = document is null || document.Versions.Count == 0
+            ? 1
+            : document.Versions.Max(v => v.VersionNumber) + 1;
         var now = DateTime.UtcNow;
-        var blobName = $"cases/{command.CaseId}/{documentId}/v1/{Guid.NewGuid():N}";
+        var blobName = $"cases/{command.CaseId}/{documentId}/v{versionNumber}/{Guid.NewGuid():N}";
 
         string sha256;
         long bytesUploaded;
@@ -157,7 +177,7 @@ public sealed class DocumentService : IDocumentService
             bytesUploaded = hashingStream.BytesRead > 0 ? hashingStream.BytesRead : command.Length;
         }
 
-        var document = new Document
+        document ??= new Document
         {
             Id = documentId,
             CaseId = command.CaseId,
@@ -170,7 +190,7 @@ public sealed class DocumentService : IDocumentService
         {
             Id = Guid.NewGuid(),
             DocumentId = documentId,
-            VersionNumber = 1,
+            VersionNumber = versionNumber,
             OriginalFileName = sanitizedName,
             BlobName = blobName,
             ContentType = contentType,
@@ -180,11 +200,14 @@ public sealed class DocumentService : IDocumentService
             UploadedAt = now
         };
 
-        document.Versions.Add(version);
+        if (!isReplacement)
+        {
+            document.Versions.Add(version);
+        }
 
         try
         {
-            await PersistWithAuditAsync(document, userId.Value, ct);
+            await PersistWithAuditAsync(document, version, isReplacement, userId.Value, ct);
         }
         catch (Exception ex)
         {
@@ -207,7 +230,7 @@ public sealed class DocumentService : IDocumentService
                     command.ChecklistItemId,
                     documentId,
                     version.Id,
-                    version.VersionNumber,
+                    versionNumber,
                     sanitizedName,
                     userId.Value,
                     ct);
@@ -235,7 +258,7 @@ public sealed class DocumentService : IDocumentService
             StatusCodes.Status201Created,
             new UploadDocumentResponseDto(
                 documentId,
-                1,
+                versionNumber,
                 sanitizedName,
                 contentType,
                 bytesUploaded,
@@ -309,21 +332,68 @@ public sealed class DocumentService : IDocumentService
             items);
     }
 
-    private async Task PersistWithAuditAsync(Document document, Guid actorId, CancellationToken ct)
+    private async Task PersistWithAuditAsync(
+        Document document,
+        DocumentVersion version,
+        bool isReplacement,
+        Guid actorId,
+        CancellationToken ct)
     {
         if (_db.Database.IsRelational())
         {
             await using var tx = await _db.Database.BeginTransactionAsync(ct);
-            _db.Documents.Add(document);
+            if (isReplacement)
+            {
+                _db.DocumentVersions.Add(version);
+            }
+            else
+            {
+                _db.Documents.Add(document);
+            }
             await _db.SaveChangesAsync(ct);
-            await _auditWriter.WriteAsync(actorId, "DocumentUploaded", nameof(Document), document.Id, ct);
+            await _auditWriter.WriteAsync(
+                actorId,
+                isReplacement ? "DocumentVersionUploaded" : "DocumentUploaded",
+                nameof(Document),
+                document.Id,
+                ct);
             await tx.CommitAsync(ct);
         }
         else
         {
-            _db.Documents.Add(document);
-            await _db.SaveChangesAsync(ct);
-            await _auditWriter.WriteAsync(actorId, "DocumentUploaded", nameof(Document), document.Id, ct);
+            if (isReplacement)
+            {
+                _db.DocumentVersions.Add(version);
+            }
+            else
+            {
+                _db.Documents.Add(document);
+            }
+
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+                await _auditWriter.WriteAsync(
+                    actorId,
+                    isReplacement ? "DocumentVersionUploaded" : "DocumentUploaded",
+                    nameof(Document),
+                    document.Id,
+                    ct);
+            }
+            catch
+            {
+                if (isReplacement)
+                {
+                    _db.DocumentVersions.Remove(version);
+                }
+                else
+                {
+                    _db.Documents.Remove(document);
+                }
+
+                await _db.SaveChangesAsync(CancellationToken.None);
+                throw;
+            }
         }
     }
 

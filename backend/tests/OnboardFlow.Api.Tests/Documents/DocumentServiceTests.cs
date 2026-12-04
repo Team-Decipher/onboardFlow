@@ -14,6 +14,7 @@ using OnboardFlow.Api.Modules.Documents.Application.Services;
 using OnboardFlow.Api.Modules.Documents.Application.Storage;
 using OnboardFlow.Api.Modules.Documents.Application.Validation;
 using OnboardFlow.Api.Modules.Documents.Infrastructure;
+using OnboardFlow.Api.Modules.Onboarding.Domain;
 
 namespace OnboardFlow.Api.Tests.Documents;
 
@@ -61,10 +62,12 @@ public class DocumentServiceTests
         public bool Exists { get; set; } = true;
         public bool CanAccess { get; set; } = true;
         public bool ItemBelongs { get; set; } = true;
+        public string? ItemStatus { get; set; } = "Missing";
 
         public Task<bool> CaseExistsAsync(Guid caseId, CancellationToken ct = default) => Task.FromResult(Exists);
         public Task<bool> CanClientAccessCaseAsync(Guid userId, Guid caseId, CancellationToken ct = default) => Task.FromResult(CanAccess);
         public Task<bool> ChecklistItemBelongsToCaseAsync(Guid caseId, Guid checklistItemId, CancellationToken ct = default) => Task.FromResult(ItemBelongs);
+        public Task<string?> GetChecklistItemStatusAsync(Guid checklistItemId, CancellationToken ct = default) => Task.FromResult(ItemStatus);
     }
 
     private sealed class FakeCurrentUser : ICurrentUser
@@ -174,7 +177,7 @@ public class DocumentServiceTests
     }
 
     [Fact]
-    public async Task UploadAsync_DuplicateItem_Returns409DocumentExists()
+    public async Task UploadAsync_DuplicateItemOutsideCorrection_Returns409()
     {
         await using var db = CreateInMemoryDb();
         var storage = new FakeFileStorage();
@@ -193,8 +196,42 @@ public class DocumentServiceTests
 
         Assert.False(second.IsSuccess);
         Assert.Equal(409, second.StatusCode);
-        Assert.Equal("document_exists", second.ErrorCode);
+        Assert.Equal("document_not_replaceable", second.ErrorCode);
         Assert.Single(storage.Blobs);
+    }
+
+    [Fact]
+    public async Task UploadAsync_NeedsCorrection_AppendsVersionAndPreservesOriginalBlob()
+    {
+        await using var db = CreateInMemoryDb();
+        var storage = new FakeFileStorage();
+        var audit = new FakeAuditWriter();
+        var caseAccess = new FakeCaseAccess();
+        var service = CreateService(db, storage: storage, caseAccess: caseAccess, auditWriter: audit);
+        var caseId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+
+        using var firstStream = new MemoryStream(Encoding.UTF8.GetBytes("original"));
+        var first = await service.UploadAsync(new UploadDocumentCommand(
+            caseId, itemId, "original.pdf", "application/pdf", 8, firstStream));
+        Assert.True(first.IsSuccess);
+
+        var originalVersion = await db.DocumentVersions.SingleAsync();
+        var originalBlob = storage.Blobs[originalVersion.BlobName];
+        caseAccess.ItemStatus = OnboardingItemStatuses.NeedsCorrection;
+
+        using var correctedStream = new MemoryStream(Encoding.UTF8.GetBytes("corrected"));
+        var corrected = await service.UploadAsync(new UploadDocumentCommand(
+            caseId, itemId, "corrected.pdf", "application/pdf", 9, correctedStream));
+
+        Assert.True(corrected.IsSuccess);
+        Assert.Equal(first.Value!.DocumentId, corrected.Value!.DocumentId);
+        Assert.Equal(2, corrected.Value.VersionNumber);
+        Assert.False(corrected.Value.Routed);
+        Assert.Equal(2, await db.DocumentVersions.CountAsync());
+        Assert.Equal(originalBlob, storage.Blobs[originalVersion.BlobName]);
+        Assert.Equal(2, storage.Blobs.Count);
+        Assert.Equal("DocumentVersionUploaded", audit.Entries[1].Action);
     }
 
     [Fact]
@@ -229,6 +266,8 @@ public class DocumentServiceTests
         Assert.Equal(500, result.StatusCode);
         Assert.Empty(storage.Blobs);
         Assert.Single(storage.DeletedBlobs);
+        Assert.Empty(db.Documents);
+        Assert.Empty(db.DocumentVersions);
     }
 
     [Fact]

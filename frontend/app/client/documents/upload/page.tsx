@@ -12,6 +12,7 @@ function UploadPageContent() {
   const caseId = searchParams.get("caseId") ?? "";
   const itemId = searchParams.get("itemId") ?? "";
   const itemName = searchParams.get("itemName") ?? undefined;
+  const isCorrectionUpload = searchParams.get("correction") === "true";
 
   if (!caseId || !itemId) {
     return (
@@ -38,7 +39,12 @@ function UploadPageContent() {
       >
         &larr; Back to Your documents
       </Link>
-      <DocumentUploadPanel caseId={caseId} itemId={itemId} itemName={itemName} />
+      <DocumentUploadPanel
+        caseId={caseId}
+        itemId={itemId}
+        itemName={itemName}
+        isCorrectionUpload={isCorrectionUpload}
+      />
     </div>
   );
 }

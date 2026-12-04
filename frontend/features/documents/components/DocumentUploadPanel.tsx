@@ -16,6 +16,7 @@ interface DocumentUploadPanelProps {
   caseId: string;
   itemId: string;
   itemName?: string;
+  isCorrectionUpload?: boolean;
   onSuccess?: (response: UploadDocumentResponse) => void;
 }
 
@@ -29,6 +30,7 @@ export function DocumentUploadPanel({
   caseId,
   itemId,
   itemName,
+  isCorrectionUpload = false,
   onSuccess,
 }: DocumentUploadPanelProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -120,7 +122,7 @@ export function DocumentUploadPanel({
     <div className="w-full max-w-2xl rounded-2xl bg-[#0d272d] border border-[#18434d] p-5 sm:p-7 text-slate-100 shadow-xl">
       <div className="mb-5">
         <p className="text-xs uppercase tracking-widest text-cyan-400 font-semibold">
-          Upload Document
+          {isCorrectionUpload ? "Upload Corrected Document" : "Upload Document"}
         </p>
         <h2 className="text-lg sm:text-xl font-bold text-white mt-1">
           {itemName || "Checklist Document"}
@@ -251,7 +253,8 @@ export function DocumentUploadPanel({
             className="rounded-xl bg-emerald-950/60 border border-emerald-700/60 px-4 py-3 text-xs text-emerald-200"
           >
             <p className="font-semibold text-emerald-100">
-              Document uploaded successfully (Version {uploadedDoc.versionNumber})
+              {isCorrectionUpload ? "Corrected document uploaded" : "Document uploaded"}{" "}
+              (Version {uploadedDoc.versionNumber})
             </p>
             <p className="mt-1 text-emerald-300">
               {uploadedDoc.fileName} &middot; {formatBytes(uploadedDoc.sizeBytes)}
@@ -288,9 +291,23 @@ export function DocumentUploadPanel({
           onClick={handleUpload}
           className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          {state === "uploading" ? "Uploading..." : "Upload document"}
+          {state === "uploading"
+            ? "Uploading..."
+            : isCorrectionUpload
+            ? "Upload corrected document"
+            : "Upload document"}
         </button>
       </div>
+      {state === "success" && (
+        <div className="mt-3 text-right">
+          <a
+            href={`/client/documents?caseId=${encodeURIComponent(caseId)}`}
+            className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 underline"
+          >
+            View updated documents
+          </a>
+        </div>
+      )}
     </div>
   );
 }

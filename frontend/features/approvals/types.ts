@@ -68,6 +68,19 @@ export interface RejectDocumentResponse {
   rejectedAtUtc: string;
 }
 
+export interface ReturnForCorrectionResponse {
+  approvalStepId: string;
+  documentId?: string | null;
+  caseId: string;
+  checklistItemId: string;
+  stepStatus: string;
+  checklistItemStatus: string;
+  reason: string;
+  returnedById: string;
+  returnedByName: string;
+  returnedAtUtc: string;
+}
+
 export interface ApproveStepResponse {
   approvalStepId: string;
   checklistItemId: string;

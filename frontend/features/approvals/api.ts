@@ -2,6 +2,7 @@ import { RouteDocumentResponse } from "@/features/onboarding/types/onboarding.ty
 import {
   ApproveStepResponse,
   RejectDocumentResponse,
+  ReturnForCorrectionResponse,
   ReviewerQueueResponse,
   ReviewTaskDetail,
 } from "./types";
@@ -117,6 +118,38 @@ export async function rejectReviewTask(
     status: res.status,
     data: res.ok ? (payload as RejectDocumentResponse) : null,
     message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
+  };
+}
+
+export async function returnReviewTaskForCorrection(
+  targetId: string,
+  reason: string,
+  approvalStepId?: string
+): Promise<ApiResult<ReturnForCorrectionResponse>> {
+  const res = await fetch(
+    `${getApiUrl()}/api/reviews/${encodeURIComponent(targetId)}/return-for-correction`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...buildAuthHeaders(),
+      },
+      body: JSON.stringify({
+        reason,
+        ...(approvalStepId ? { approvalStepId } : {}),
+      }),
+    }
+  );
+
+  const payload = await res.json().catch(() => null);
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as ReturnForCorrectionResponse) : null,
+    message:
+      !res.ok && payload && typeof payload.message === "string"
+        ? payload.message
+        : undefined,
   };
 }
 

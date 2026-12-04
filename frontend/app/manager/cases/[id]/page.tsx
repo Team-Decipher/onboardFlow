@@ -323,9 +323,9 @@ function CaseDetailContent() {
                                     {" · "}
                                     {item.uploadedFileName || "Not uploaded"}
                                   </div>
-                                  {isRejected && rejectionReason && (
+                                  {(isRejected || isCorrection) && rejectionReason && (
                                     <div className="mt-1.5 text-xs text-[#b91c1c] bg-red-50 border border-red-200/80 rounded-lg px-2.5 py-1.5">
-                                      <span className="font-semibold">Rejected: </span>
+                                      <span className="font-semibold">Reviewer feedback: </span>
                                       <span>{rejectionReason}</span>
                                     </div>
                                   )}
