@@ -3,6 +3,7 @@
 import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
+import { DocumentDownloadButton } from "@/features/documents/components/DocumentDownloadButton";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { StatusBadge } from "@/features/onboarding/components/StatusBadge";
 import {
@@ -354,6 +355,13 @@ function CaseDetailContent() {
 
                                 {/* Action */}
                                 <td className="py-4 px-6 text-right">
+                                  {item.documentId && (
+                                    <DocumentDownloadButton
+                                      caseId={caseData.id}
+                                      documentId={item.documentId}
+                                      fileName={item.uploadedFileName || item.documentName}
+                                    />
+                                  )}
                                   <ItemActionCell
                                     caseId={caseData.id}
                                     item={item}

@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Generic;
 
+using System.IO;
+
 namespace OnboardFlow.Api.Modules.Documents.Application.DTOs;
+
+public sealed record DocumentDownloadDto(Stream Content, string FileName);
 
 public sealed record UploadDocumentResponseDto(
     Guid DocumentId,
