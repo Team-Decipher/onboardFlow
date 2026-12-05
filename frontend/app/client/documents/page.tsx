@@ -233,7 +233,7 @@ export default function ClientDocumentsPage() {
                           item.id
                         )}&itemName=${encodeURIComponent(
                           item.documentName
-                        )}&correction=true`}
+                        )}&correction=true${doc ? `&version=${doc.currentVersionNumber}` : ""}`}
                         className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold text-center transition-colors"
                       >
                         Upload Corrected Document
