@@ -54,11 +54,14 @@ public class DocumentServiceTests
         }
 
         public Task<Stream> OpenReadAsync(string blobName, CancellationToken ct = default) =>
-            Task.FromResult<Stream>(new MemoryStream(Blobs[blobName]));
+            Blobs.TryGetValue(blobName, out var data)
+                ? Task.FromResult<Stream>(new MemoryStream(data))
+                : throw new FileNotFoundException();
     }
 
     private sealed class FakeCaseAccess : ICaseAccess
     {
+        public int? AssignedVersion { get; set; }
         public bool Exists { get; set; } = true;
         public bool CanAccess { get; set; } = true;
         public bool ItemBelongs { get; set; } = true;
@@ -67,6 +70,9 @@ public class DocumentServiceTests
         public Task<bool> CaseExistsAsync(Guid caseId, CancellationToken ct = default) => Task.FromResult(Exists);
         public Task<bool> CanClientAccessCaseAsync(Guid userId, Guid caseId, CancellationToken ct = default) => Task.FromResult(CanAccess);
         public Task<bool> ChecklistItemBelongsToCaseAsync(Guid caseId, Guid checklistItemId, CancellationToken ct = default) => Task.FromResult(ItemBelongs);
+        public Task<bool> CanReviewerDownloadAsync(
+            Guid userId, Guid caseId, Guid checklistItemId, Guid documentId, Guid versionId, int versionNumber,
+            CancellationToken ct = default) => Task.FromResult(versionNumber == AssignedVersion);
         public Task<string?> GetChecklistItemStatusAsync(Guid checklistItemId, CancellationToken ct = default) => Task.FromResult(ItemStatus);
     }
 
@@ -115,6 +121,44 @@ public class DocumentServiceTests
             currentUser ?? new FakeCurrentUser(),
             auditWriter ?? new FakeAuditWriter(),
             NullLogger<DocumentService>.Instance);
+    }
+
+    [Fact]
+    public async Task DownloadAsync_StreamsAssignedVersionAndEnforcesCaseAccess()
+    {
+        await using var db = CreateInMemoryDb();
+        var access = new FakeCaseAccess { AssignedVersion = 1 };
+        var user = new FakeCurrentUser();
+        var storage = new FakeFileStorage();
+        var service = CreateService(db, storage: storage, caseAccess: access, currentUser: user);
+        var caseId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+
+        using var original = new MemoryStream("original"u8.ToArray());
+        var first = await service.UploadAsync(new(caseId, itemId, "original.pdf", "application/pdf", original.Length, original));
+        Assert.True(first.IsSuccess);
+        access.ItemStatus = OnboardingItemStatuses.NeedsCorrection;
+        using var corrected = new MemoryStream("corrected"u8.ToArray());
+        var second = await service.UploadAsync(new(caseId, itemId, "corrected.pdf", "application/pdf", corrected.Length, corrected));
+        Assert.True(second.IsSuccess);
+        var documentId = first.Value!.DocumentId;
+
+        var latest = await service.DownloadAsync(caseId, documentId, null);
+        Assert.Equal("corrected.pdf", latest.Value!.FileName);
+        await latest.Value.Content.DisposeAsync();
+
+        access.CanAccess = false;
+        Assert.Equal(403, (await service.DownloadAsync(caseId, documentId, 1)).StatusCode);
+        user.Role = AppRoles.Reviewer;
+        Assert.Equal(404, (await service.DownloadAsync(caseId, documentId, 2)).StatusCode);
+        Assert.Equal(404, (await service.DownloadAsync(Guid.NewGuid(), documentId, 1)).StatusCode);
+        var download = await service.DownloadAsync(caseId, documentId, 1);
+        Assert.Equal("original.pdf", download.Value!.FileName);
+        using var reader = new StreamReader(download.Value.Content);
+        Assert.Equal("original", await reader.ReadToEndAsync());
+
+        storage.Blobs.Clear();
+        Assert.Equal(404, (await service.DownloadAsync(caseId, documentId, 1)).StatusCode);
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Microsoft.Extensions.Options;
@@ -49,6 +50,13 @@ public sealed class AzureBlobFileStorage : IFileStorage
     public async Task<Stream> OpenReadAsync(string blobName, CancellationToken ct = default)
     {
         var blobClient = _containerClient.GetBlobClient(blobName);
-        return await blobClient.OpenReadAsync(cancellationToken: ct);
+        try
+        {
+            return await blobClient.OpenReadAsync(cancellationToken: ct);
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            throw new FileNotFoundException("The stored document could not be found.", ex);
+        }
     }
 }

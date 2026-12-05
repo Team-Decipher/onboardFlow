@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { DocumentDownloadButton } from "@/features/documents/components/DocumentDownloadButton";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
 import { ALLOWED_FILE_TYPE_LABELS } from "@/features/documents/allowedFileTypes";
@@ -224,6 +225,15 @@ export default function ClientDocumentsPage() {
                     )}
                   </div>
 
+                  {doc && (
+                    <DocumentDownloadButton
+                      key={doc.documentId}
+                      caseId={selectedCaseId}
+                      documentId={doc.documentId}
+                      fileName={doc.fileName}
+                      version={doc.currentVersionNumber}
+                    />
+                  )}
                   {canUploadCorrection ? (
                     <div className="flex flex-col sm:items-end gap-2 shrink-0">
                       <Link
