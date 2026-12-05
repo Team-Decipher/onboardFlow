@@ -225,6 +225,10 @@ public class FileSizeValidationTests
 
     private sealed class FakeCaseAccess : ICaseAccess
     {
+        public Task<int?> GetLastRejectedVersionAsync(
+            Guid caseId, Guid checklistItemId, Guid documentId, CancellationToken ct = default) =>
+            Task.FromResult<int?>(null);
+
         public Task<bool> CaseExistsAsync(Guid caseId, CancellationToken ct = default) => Task.FromResult(true);
         public Task<bool> CanClientAccessCaseAsync(Guid userId, Guid caseId, CancellationToken ct = default) => Task.FromResult(true);
         public Task<bool> ChecklistItemBelongsToCaseAsync(Guid caseId, Guid checklistItemId, CancellationToken ct = default) => Task.FromResult(true);

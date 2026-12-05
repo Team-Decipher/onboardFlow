@@ -327,12 +327,14 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
 
             var activeStep = itemSteps?.FirstOrDefault(s =>
                 (s.Status == ApprovalStepStatus.Pending || s.Status == ApprovalStepStatus.Approved) &&
-                (docMeta?.CurrentVersionId is null || !s.DocumentVersionId.HasValue || s.DocumentVersionId == docMeta.CurrentVersionId));
+                (docMeta is null || (s.DocumentVersionId is Guid stepVersionId
+                    ? stepVersionId == docMeta.CurrentVersionId
+                    : s.DocumentVersionNumber == docMeta.CurrentVersionNumber)));
 
             var latestStep = activeStep ?? itemSteps?.FirstOrDefault();
             var latestRejectedStep = itemSteps?.FirstOrDefault(s => s.Status == ApprovalStepStatus.Rejected);
 
-            if (docMeta is not null && string.IsNullOrWhiteSpace(itemDto.UploadedFileName))
+            if (docMeta is not null)
             {
                 itemDto.UploadedFileName = docMeta.FileName;
             }
@@ -355,7 +357,15 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             var isRejected =
                 itemDto.Status.Equals(OnboardingItemStatuses.Rejected, StringComparison.OrdinalIgnoreCase);
 
-            var isRouted = activeStep is not null || isInReviewOrApproved || isRejected || isNeedsCorrection;
+            var awaitingRouting = (isRejected || isNeedsCorrection) &&
+                docMeta is not null && latestRejectedStep is not null &&
+                docMeta.CurrentVersionNumber > latestRejectedStep.DocumentVersionNumber &&
+                activeStep is null;
+            var isRouted = !awaitingRouting && (activeStep is not null || isInReviewOrApproved || isRejected || isNeedsCorrection);
+            if (awaitingRouting)
+            {
+                itemDto.Status = "Submitted";
+            }
             var isUnrouted = isUploaded && !isRouted;
 
             string? routingWarning = null;

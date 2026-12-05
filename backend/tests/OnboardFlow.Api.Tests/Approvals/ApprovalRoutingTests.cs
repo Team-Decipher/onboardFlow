@@ -301,8 +301,10 @@ public class ApprovalRoutingTests
         Assert.Equal("business-registration.pdf", updatedItem.UploadedFileName);
     }
 
-    [Fact]
-    public async Task CorrectedUpload_PreservesRejectedVersionAndRoutesNewVersionForReview()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CorrectedUpload_PreservesRejectedVersionAndRoutesNewVersionForReview(bool reviewerAvailable)
     {
         await using var appDb = CreateAppDb();
         await using var docsDb = CreateDocumentsDb();
@@ -348,6 +350,12 @@ public class ApprovalRoutingTests
         Assert.Equal(correctionReason, originalStep.DecisionComment);
         Assert.Equal(OnboardingItemStatuses.NeedsCorrection, item.Status);
 
+        reviewerUser.IsActive = reviewerAvailable;
+        await appDb.SaveChangesAsync();
+
+        var documentReader = new DocumentReader(docsDb);
+        var routingService = new ApprovalRoutingService(appDb, documentReader);
+        var caseService = new OnboardingCaseService(appDb, documentReader, routingService);
         var correctedBytes = Encoding.UTF8.GetBytes("corrected-document-version");
         await using var correctedStream = new MemoryStream(correctedBytes);
         var correctedUpload = await docService.UploadAsync(new UploadDocumentCommand(
@@ -356,13 +364,40 @@ public class ApprovalRoutingTests
             "registration-corrected.pdf",
             "application/pdf",
             correctedBytes.Length,
-            correctedStream));
+            correctedStream,
+            ExpectedVersion: 1));
 
         Assert.True(correctedUpload.IsSuccess);
         Assert.Equal(firstUpload.Value.DocumentId, correctedUpload.Value!.DocumentId);
         Assert.Equal(2, correctedUpload.Value.VersionNumber);
-        Assert.True(correctedUpload.Value.Routed);
-        Assert.Equal("In review", correctedUpload.Value.ItemStatus);
+        Assert.Equal(reviewerAvailable, correctedUpload.Value.Routed);
+        if (reviewerAvailable)
+        {
+            Assert.Equal("In review", correctedUpload.Value.ItemStatus);
+        }
+        else
+        {
+            Assert.NotNull(correctedUpload.Value.RoutingWarning);
+            var unroutedCase = await caseService.GetCaseByIdAsync(caseEntity.Id);
+            var unroutedItem = unroutedCase!.Items.Single(i => i.Id == item.Id);
+            Assert.Equal("Submitted", unroutedItem.Status);
+            Assert.True(unroutedItem.IsUnrouted);
+
+            await using var duplicateStream = new MemoryStream(correctedBytes);
+            var duplicate = await docService.UploadAsync(new UploadDocumentCommand(
+                caseEntity.Id, item.Id, "duplicate.pdf", "application/pdf", duplicateStream.Length, duplicateStream));
+            Assert.Equal("document_version_changed", duplicate.ErrorCode);
+
+            reviewerUser.IsActive = true;
+            await appDb.SaveChangesAsync();
+            var routed = await routingService.RouteDocumentToReviewerAsync(new RouteDocumentCommand(caseEntity.Id, item.Id));
+            Assert.True(routed.Routed);
+        }
+
+        await using var staleStream = new MemoryStream(correctedBytes);
+        var stale = await docService.UploadAsync(new UploadDocumentCommand(
+            caseEntity.Id, item.Id, "stale.pdf", "application/pdf", staleStream.Length, staleStream, ExpectedVersion: 1));
+        Assert.Equal("document_version_changed", stale.ErrorCode);
         Assert.Equal(originalBlob, storage.Blobs[originalVersion.BlobName]);
         Assert.Equal(1, await docsDb.Documents.CountAsync());
         Assert.Equal(2, await docsDb.DocumentVersions.CountAsync());
@@ -377,7 +412,6 @@ public class ApprovalRoutingTests
         Assert.Equal(2, pendingStep.DocumentVersionNumber);
         Assert.Equal(reviewerUser.Id, pendingStep.ReviewerId);
 
-        var caseService = new OnboardingCaseService(appDb, new DocumentReader(docsDb));
         var correctionDetail = await caseService.GetCaseByIdAsync(caseEntity.Id);
         var correctionItem = correctionDetail!.Items.Single(i => i.Id == item.Id);
         Assert.Equal(correctionReason, correctionItem.RejectionComment);
