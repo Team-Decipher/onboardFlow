@@ -78,6 +78,8 @@ export interface OnboardingCaseItem {
   isUnrouted?: boolean;
   routingWarning?: string | null;
   rejectionComment?: string | null;
+  rejectionReviewerName?: string | null;
+  rejectionReviewedAtUtc?: string | null;
   reviewedAtUtc?: string | null;
   currentApprovalStep?: ApprovalStep | null;
 }
