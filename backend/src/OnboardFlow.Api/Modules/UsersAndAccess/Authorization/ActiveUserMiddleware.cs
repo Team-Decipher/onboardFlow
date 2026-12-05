@@ -20,23 +20,31 @@ public class ActiveUserMiddleware
             var userIdString = context.User.FindFirstValue("userId") 
                             ?? context.User.FindFirstValue(ClaimTypes.NameIdentifier);
 
-            if (Guid.TryParse(userIdString, out var userId))
+            if (!Guid.TryParse(userIdString, out var userId))
             {
-                var user = await dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
-                if (user != null && !user.IsActive)
-                {
-                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    context.Response.ContentType = "application/json";
-                    await context.Response.WriteAsJsonAsync(new
-                    {
-                        message = "Your account has been deactivated. Please contact your administrator."
-                    });
-                    return;
-                }
+                await RejectAccountAsync(context);
+                return;
+            }
+
+            var user = await dbContext.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
+            if (user is null || !user.IsActive)
+            {
+                await RejectAccountAsync(context);
+                return;
             }
         }
 
         await _next(context);
+    }
+
+    private static async Task RejectAccountAsync(HttpContext context)
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsJsonAsync(new
+        {
+            message = "Your account is no longer active. Please contact your administrator."
+        });
     }
 }
 

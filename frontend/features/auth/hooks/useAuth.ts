@@ -50,14 +50,16 @@ export function useAuth() {
     }
   }
 
+  const isClient = user?.role === "Client";
   const logout = useCallback(() => {
+    const loginPath = isClient ? "/client/login" : "/login";
     localStorage.removeItem("onboardflow_token");
     localStorage.removeItem("onboardflow_user");
     document.cookie = "onboardflow_token=; path=/; max-age=0";
     document.cookie = "onboardflow_role=; path=/; max-age=0";
     window.dispatchEvent(new Event("storage"));
-    router.push("/login");
-  }, [router]);
+    router.push(loginPath);
+  }, [isClient, router]);
 
   return {
     user,

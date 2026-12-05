@@ -9,17 +9,22 @@ import { UserRole } from "../types/auth.types";
 interface RoleGuardProps {
   children: React.ReactNode;
   allowedRoles?: UserRole[];
+  loginPath?: string;
 }
 
-export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
+export function RoleGuard({
+  children,
+  allowedRoles,
+  loginPath = "/login",
+}: RoleGuardProps) {
   const router = useRouter();
   const { user, isAuthenticated, isLoading } = useAuth();
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
-      router.push("/login");
+      router.push(loginPath);
     }
-  }, [isLoading, isAuthenticated, router]);
+  }, [isLoading, isAuthenticated, loginPath, router]);
 
   if (isLoading) {
     return (
@@ -76,7 +81,9 @@ export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
               onClick={() => {
                 localStorage.removeItem("onboardflow_token");
                 localStorage.removeItem("onboardflow_user");
-                router.push("/login");
+                document.cookie = "onboardflow_token=; path=/; max-age=0";
+                document.cookie = "onboardflow_role=; path=/; max-age=0";
+                router.push(loginPath);
               }}
               className="text-xs text-slate-500 hover:text-slate-800 transition-colors py-1"
             >
