@@ -30,12 +30,6 @@ const ROLES: RoleOption[] = [
     placeholder: "amara@example.com",
     redirect: "/review-queue",
   },
-  {
-    label: "Client",
-    roleKey: "Client",
-    placeholder: "nimali@example.com",
-    redirect: "/your-onboarding",
-  },
 ];
 
 function isValidEmail(value: string): boolean {
@@ -177,11 +171,11 @@ export default function LoginPage() {
                 key={role.roleKey}
                 type="button"
                 onClick={() => handleRoleSelect(i)}
-                className={
+                className={`${i === ROLES.length - 1 && ROLES.length % 2 !== 0 ? "col-span-2 w-1/2 justify-self-center " : ""}${
                   i === selectedRoleIndex
                     ? "bg-[#09191C] text-white rounded-lg py-2.5 px-3 text-sm font-semibold text-left"
                     : "bg-white text-gray-700 border border-gray-200 rounded-lg py-2.5 px-3 text-sm text-left"
-                }
+                }`}
               >
                 {role.label}
               </button>
@@ -350,6 +344,12 @@ export default function LoginPage() {
           <p className="text-xs text-slate-400 mt-4 text-center">
             Your administrator provides your account. Need access? Contact your
             organisation.
+          </p>
+          <p className="mt-4 text-center text-sm text-slate-600">
+            Client?{" "}
+            <Link href="/client/login" className="font-semibold text-teal-700 hover:underline">
+              Sign in to the client portal
+            </Link>
           </p>
         </div>
       </div>

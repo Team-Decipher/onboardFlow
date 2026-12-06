@@ -71,7 +71,7 @@ export function WorkspaceLayout({
         <div>
           {/* Workspace Title */}
           <div className="mb-6">
-            <Link href="/dashboard" className="block">
+            <Link href={user?.role === "Client" ? "/your-onboarding" : "/dashboard"} className="block">
               <span className="text-xl font-bold tracking-tight text-white">
                 OnboardFlow
               </span>
