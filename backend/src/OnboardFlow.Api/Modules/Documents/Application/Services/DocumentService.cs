@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -331,6 +332,66 @@ public sealed class DocumentService : IDocumentService
             StatusCodes.Status200OK,
             items);
     }
+
+    public async Task<DocumentOperationResult<DocumentDownloadDto>> DownloadAsync(
+        Guid caseId, Guid documentId, int? versionNumber, CancellationToken ct = default)
+    {
+        if (_currentUser.UserId is not Guid userId)
+        {
+            return DocumentOperationResult<DocumentDownloadDto>.Fail(
+                StatusCodes.Status401Unauthorized, null, "Unauthorized", "Authentication is required.");
+        }
+
+        var canAccessCase = _currentUser.IsInRole(AppRoles.Administrator) ||
+                            _currentUser.IsInRole(AppRoles.OnboardingManager) ||
+                            (_currentUser.IsInRole(AppRoles.Client) &&
+                             await _caseAccess.CanClientAccessCaseAsync(userId, caseId, ct));
+        if (!canAccessCase && !_currentUser.IsInRole(AppRoles.Reviewer))
+        {
+            return DocumentOperationResult<DocumentDownloadDto>.Fail(
+                StatusCodes.Status403Forbidden, null, "Forbidden", "You do not have access to this case.");
+        }
+
+        var versions = _db.DocumentVersions.AsNoTracking()
+            .Where(v => v.DocumentId == documentId && v.Document!.CaseId == caseId &&
+                (versionNumber == null || v.VersionNumber == versionNumber))
+            .OrderByDescending(v => v.VersionNumber)
+            .Select(v => new { v.Id, v.VersionNumber, v.Document!.ChecklistItemId, v.BlobName, v.OriginalFileName });
+
+        var version = canAccessCase ? await versions.FirstOrDefaultAsync(ct) : null;
+        if (!canAccessCase)
+        {
+            await foreach (var candidate in versions.AsAsyncEnumerable().WithCancellation(ct))
+            {
+                if (await _caseAccess.CanReviewerDownloadAsync(
+                    userId, caseId, candidate.ChecklistItemId, documentId, candidate.Id, candidate.VersionNumber, ct))
+                {
+                    version = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (version is null)
+        {
+            return DownloadNotFound();
+        }
+
+        try
+        {
+            var stream = await _fileStorage.OpenReadAsync(version.BlobName, ct);
+            return DocumentOperationResult<DocumentDownloadDto>.Ok(
+                StatusCodes.Status200OK, new DocumentDownloadDto(stream, version.OriginalFileName));
+        }
+        catch (FileNotFoundException)
+        {
+            return DownloadNotFound();
+        }
+    }
+
+    private static DocumentOperationResult<DocumentDownloadDto> DownloadNotFound() =>
+        DocumentOperationResult<DocumentDownloadDto>.Fail(
+            StatusCodes.Status404NotFound, "document_not_found", "Not Found", "The document version is unavailable.");
 
     private async Task PersistWithAuditAsync(
         Document document,
