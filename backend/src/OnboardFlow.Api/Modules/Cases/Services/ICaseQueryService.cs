@@ -7,7 +7,7 @@ namespace OnboardFlow.Api.Modules.Cases.Services;
 
 public interface ICaseQueryService
 {
-    Task<IReadOnlyList<CaseSummaryDto>> SearchCasesAsync(string? search, string? stage, string? ownerId, string? status);
+    Task<IReadOnlyList<CaseSummaryDto>> SearchCasesAsync(string? search, string? stage, string? ownerId, string? status, string? clientType = null);
     Task<CaseFilterOptionsDto> GetFilterOptionsAsync();
     Task<CaseSummaryDto?> GetCaseSummaryByIdAsync(Guid id);
     Task<CaseDetailDto?> GetCaseDetailByIdAsync(Guid id);

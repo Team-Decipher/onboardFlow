@@ -14,6 +14,8 @@ public class CaseSummaryDto
     public string Status { get; set; } = string.Empty;
     public Guid OwnerUserId { get; set; }
     public Guid ClientOrganisationId { get; set; }
+    public Guid ClientTypeId { get; set; }
+    public string ClientTypeName { get; set; } = string.Empty;
     public bool IsUnrouted { get; set; }
     public List<string> RoutingWarnings { get; set; } = new();
 }
