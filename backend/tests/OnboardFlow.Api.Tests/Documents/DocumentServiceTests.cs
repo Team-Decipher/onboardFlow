@@ -64,6 +64,10 @@ public class DocumentServiceTests
         public bool ItemBelongs { get; set; } = true;
         public string? ItemStatus { get; set; } = "Missing";
 
+        public Task<int?> GetLastRejectedVersionAsync(
+            Guid caseId, Guid checklistItemId, Guid documentId, CancellationToken ct = default) =>
+            Task.FromResult<int?>(null);
+
         public Task<bool> CaseExistsAsync(Guid caseId, CancellationToken ct = default) => Task.FromResult(Exists);
         public Task<bool> CanClientAccessCaseAsync(Guid userId, Guid caseId, CancellationToken ct = default) => Task.FromResult(CanAccess);
         public Task<bool> ChecklistItemBelongsToCaseAsync(Guid caseId, Guid checklistItemId, CancellationToken ct = default) => Task.FromResult(ItemBelongs);

@@ -13,7 +13,8 @@ public sealed record UploadDocumentCommand(
     string? OriginalFileName,
     string? ContentType,
     long Length,
-    Stream? Content);
+    Stream? Content,
+    int? ExpectedVersion = null);
 
 public interface IDocumentService
 {

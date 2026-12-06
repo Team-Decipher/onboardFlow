@@ -44,6 +44,7 @@ public sealed class DocumentsController : ControllerBase
         Guid caseId,
         Guid itemId,
         [FromForm(Name = "file")] IFormFile? file,
+        [FromForm] int? expectedVersion,
         CancellationToken ct)
     {
         await using var stream = file?.OpenReadStream();
@@ -53,7 +54,8 @@ public sealed class DocumentsController : ControllerBase
             file?.FileName,
             file?.ContentType,
             file?.Length ?? 0,
-            stream);
+            stream,
+            expectedVersion);
 
         var result = await _documentService.UploadAsync(command, ct);
         if (!result.IsSuccess)

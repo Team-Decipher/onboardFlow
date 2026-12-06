@@ -21,6 +21,8 @@ using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Approvals.DTOs;
 using OnboardFlow.Api.Modules.Approvals.Services;
 using OnboardFlow.Api.Modules.Approvals.Validators;
+using OnboardFlow.Api.Modules.Cases.Repositories;
+using OnboardFlow.Api.Modules.Cases.Services;
 using OnboardFlow.Api.Modules.Documents.Application.Abstractions;
 using OnboardFlow.Api.Modules.Documents.Application.Services;
 using OnboardFlow.Api.Modules.Documents.Application.Storage;
@@ -301,8 +303,12 @@ public class ApprovalRoutingTests
         Assert.Equal("business-registration.pdf", updatedItem.UploadedFileName);
     }
 
-    [Fact]
-    public async Task CorrectedUpload_PreservesRejectedVersionAndRoutesNewVersionForReview()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task CorrectedUpload_PreservesRejectedVersionAndRoutesNewVersionForReview(
+        bool reviewerAvailable, bool reviewerAssigned)
     {
         await using var appDb = CreateAppDb();
         await using var docsDb = CreateDocumentsDb();
@@ -348,21 +354,74 @@ public class ApprovalRoutingTests
         Assert.Equal(correctionReason, originalStep.DecisionComment);
         Assert.Equal(OnboardingItemStatuses.NeedsCorrection, item.Status);
 
+        reviewerUser.IsActive = reviewerAvailable;
+        if (!reviewerAssigned)
+        {
+            item.AssignedReviewerId = null;
+        }
+        await appDb.SaveChangesAsync();
+
+        var documentReader = new DocumentReader(docsDb);
+        var routingService = new ApprovalRoutingService(appDb, documentReader);
+        var caseService = new OnboardingCaseService(appDb, documentReader, routingService);
         var correctedBytes = Encoding.UTF8.GetBytes("corrected-document-version");
         await using var correctedStream = new MemoryStream(correctedBytes);
+        var correctedFileName = reviewerAssigned ? "registration-corrected.pdf" : "registration-original.pdf";
         var correctedUpload = await docService.UploadAsync(new UploadDocumentCommand(
             caseEntity.Id,
             item.Id,
-            "registration-corrected.pdf",
+            correctedFileName,
             "application/pdf",
             correctedBytes.Length,
-            correctedStream));
+            correctedStream,
+            ExpectedVersion: 1));
 
         Assert.True(correctedUpload.IsSuccess);
         Assert.Equal(firstUpload.Value.DocumentId, correctedUpload.Value!.DocumentId);
         Assert.Equal(2, correctedUpload.Value.VersionNumber);
-        Assert.True(correctedUpload.Value.Routed);
-        Assert.Equal("In review", correctedUpload.Value.ItemStatus);
+        Assert.Equal(reviewerAvailable, correctedUpload.Value.Routed);
+        if (reviewerAvailable)
+        {
+            Assert.Equal("In review", correctedUpload.Value.ItemStatus);
+        }
+        else
+        {
+            Assert.NotNull(correctedUpload.Value.RoutingWarning);
+            Assert.Equal(OnboardingItemStatuses.Submitted, correctedUpload.Value.ItemStatus);
+            Assert.Equal(OnboardingItemStatuses.Submitted, await appDb.OnboardingCaseItems.AsNoTracking()
+                .Where(i => i.Id == item.Id).Select(i => i.Status).SingleAsync());
+
+            var unroutedCase = await caseService.GetCaseByIdAsync(caseEntity.Id);
+            var unroutedItem = unroutedCase!.Items.Single(i => i.Id == item.Id);
+            Assert.Equal(OnboardingItemStatuses.Submitted, unroutedItem.Status);
+            Assert.True(unroutedItem.IsUnrouted);
+            Assert.Null(unroutedCase.AttentionBannerMessage);
+            Assert.Null(unroutedCase.AttentionBannerSubtitle);
+
+            var caseQuery = new CaseQueryService(new CaseRepository(appDb));
+            var summary = Assert.Single(await caseQuery.SearchCasesAsync(null, null, null, null));
+            Assert.True(summary.IsUnrouted);
+            Assert.Contains(correctedUpload.Value.RoutingWarning, summary.RoutingWarnings);
+
+            var caseDetail = await caseQuery.GetCaseDetailByIdAsync(caseEntity.Id);
+            Assert.Equal(OnboardingItemStatuses.Submitted, caseDetail!.ChecklistItems.Single(i => i.Id == item.Id).Status);
+
+            await using var duplicateStream = new MemoryStream(correctedBytes);
+            var duplicate = await docService.UploadAsync(new UploadDocumentCommand(
+                caseEntity.Id, item.Id, "duplicate.pdf", "application/pdf", duplicateStream.Length, duplicateStream));
+            Assert.Equal("document_not_replaceable", duplicate.ErrorCode);
+
+            reviewerUser.IsActive = true;
+            item.AssignedReviewerId = reviewerUser.Id;
+            await appDb.SaveChangesAsync();
+            var routed = await routingService.RouteDocumentToReviewerAsync(new RouteDocumentCommand(caseEntity.Id, item.Id));
+            Assert.True(routed.Routed);
+        }
+
+        await using var staleStream = new MemoryStream(correctedBytes);
+        var stale = await docService.UploadAsync(new UploadDocumentCommand(
+            caseEntity.Id, item.Id, "stale.pdf", "application/pdf", staleStream.Length, staleStream, ExpectedVersion: 1));
+        Assert.Equal("document_version_changed", stale.ErrorCode);
         Assert.Equal(originalBlob, storage.Blobs[originalVersion.BlobName]);
         Assert.Equal(1, await docsDb.Documents.CountAsync());
         Assert.Equal(2, await docsDb.DocumentVersions.CountAsync());
@@ -377,7 +436,6 @@ public class ApprovalRoutingTests
         Assert.Equal(2, pendingStep.DocumentVersionNumber);
         Assert.Equal(reviewerUser.Id, pendingStep.ReviewerId);
 
-        var caseService = new OnboardingCaseService(appDb, new DocumentReader(docsDb));
         var correctionDetail = await caseService.GetCaseByIdAsync(caseEntity.Id);
         var correctionItem = correctionDetail!.Items.Single(i => i.Id == item.Id);
         Assert.Equal(correctionReason, correctionItem.RejectionComment);
@@ -398,7 +456,7 @@ public class ApprovalRoutingTests
 
         var updatedItem = await appDb.OnboardingCaseItems.SingleAsync(i => i.Id == item.Id);
         Assert.Equal(OnboardingItemStatuses.Approved, updatedItem.Status);
-        Assert.Equal("registration-corrected.pdf", updatedItem.UploadedFileName);
+        Assert.Equal(correctedFileName, updatedItem.UploadedFileName);
 
         var approvedDetail = await caseService.GetCaseByIdAsync(caseEntity.Id);
         Assert.Equal(1, approvedDetail!.ApprovedCount);

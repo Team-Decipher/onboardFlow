@@ -14,15 +14,22 @@ function UploadPageContent() {
   const itemName = searchParams.get("itemName") ?? undefined;
   const isCorrectionUpload = searchParams.get("correction") === "true";
 
-  if (!caseId || !itemId) {
+  const rawVersion = searchParams.get("version");
+  const version = rawVersion === null ? undefined : Number(rawVersion);
+  const returnUrl = caseId ? `/client/documents?caseId=${encodeURIComponent(caseId)}` : "/client/documents";
+
+  if (
+    !caseId || !itemId ||
+    (isCorrectionUpload && version === undefined) ||
+    (version !== undefined && (!Number.isSafeInteger(version) || version < 1))
+  ) {
     return (
       <div className="rounded-2xl bg-[#0d272d] border border-[#18434d] p-6 text-slate-200 max-w-xl">
         <p className="text-sm">
-          Missing case or checklist item identifier. Please select a document
-          from your checklist.
+          This upload link is invalid. Please select a document from your checklist.
         </p>
         <Link
-          href="/client/documents"
+          href={returnUrl}
           className="inline-block mt-4 text-xs font-semibold text-cyan-400 hover:underline"
         >
           Back to Your documents
@@ -34,7 +41,7 @@ function UploadPageContent() {
   return (
     <div className="space-y-4">
       <Link
-        href="/client/documents"
+        href={returnUrl}
         className="inline-block text-xs font-semibold text-cyan-700 hover:underline"
       >
         &larr; Back to Your documents
@@ -44,6 +51,7 @@ function UploadPageContent() {
         itemId={itemId}
         itemName={itemName}
         isCorrectionUpload={isCorrectionUpload}
+        expectedVersion={isCorrectionUpload ? version : undefined}
       />
     </div>
   );
