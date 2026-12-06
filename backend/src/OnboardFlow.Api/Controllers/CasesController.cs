@@ -22,25 +22,28 @@ public class CasesController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/cases?search=&stage=&ownerId=&status=
-    /// Searches cases with case-insensitive search by Case ID or Client Name, plus optional Stage, Owner, and Status filters.
+    /// GET /api/cases?search=&stage=&ownerId=&status=&clientType=
+    /// Searches cases with case-insensitive search by Case ID or Client Name, plus optional Stage, Owner, Status, and Client Type filters.
     /// </summary>
     [HttpGet]
+    [Authorize(Roles = $"{AppRoles.Administrator},{AppRoles.OnboardingManager}")]
     public async Task<ActionResult<IEnumerable<CaseSummaryDto>>> GetCases(
         [FromQuery] string? search = null,
         [FromQuery] string? stage = null,
         [FromQuery] string? ownerId = null,
-        [FromQuery] string? status = null)
+        [FromQuery] string? status = null,
+        [FromQuery] string? clientType = null)
     {
-        var cases = await _queryService.SearchCasesAsync(search, stage, ownerId, status);
+        var cases = await _queryService.SearchCasesAsync(search, stage, ownerId, status, clientType);
         return Ok(cases);
     }
 
     /// <summary>
     /// GET /api/cases/filters
-    /// Returns available dropdown filters for stages, owners, and statuses.
+    /// Returns available dropdown filters for stages, owners, client types, and statuses.
     /// </summary>
     [HttpGet("filters")]
+    [Authorize(Roles = $"{AppRoles.Administrator},{AppRoles.OnboardingManager}")]
     public async Task<ActionResult<CaseFilterOptionsDto>> GetFilters()
     {
         var filters = await _queryService.GetFilterOptionsAsync();
