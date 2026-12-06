@@ -225,15 +225,6 @@ export default function ClientDocumentsPage() {
                     )}
                   </div>
 
-                  {doc && (
-                    <DocumentDownloadButton
-                      key={doc.documentId}
-                      caseId={selectedCaseId}
-                      documentId={doc.documentId}
-                      fileName={doc.fileName}
-                      version={doc.currentVersionNumber}
-                    />
-                  )}
                   {canUploadCorrection ? (
                     <div className="flex flex-col sm:items-end gap-2 shrink-0">
                       <Link
@@ -270,6 +261,15 @@ export default function ClientDocumentsPage() {
                     >
                       Upload document
                     </Link>
+                  )}
+                  {doc && (
+                    <DocumentDownloadButton
+                      key={doc.documentId}
+                      caseId={selectedCaseId}
+                      documentId={doc.documentId}
+                      fileName={doc.fileName}
+                      version={doc.currentVersionNumber}
+                    />
                   )}
                 </div>
               );
