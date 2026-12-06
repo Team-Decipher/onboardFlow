@@ -239,21 +239,21 @@ export default function ClientDocumentsPage() {
                     )}
                   </div>
 
-                  {canUploadCorrection ? (
-                    <div className="flex flex-col sm:items-end gap-2 shrink-0">
-                      <Link
-                        href={`/client/documents/upload?caseId=${encodeURIComponent(
-                          selectedCaseId
-                        )}&itemId=${encodeURIComponent(
-                          item.id
-                        )}&itemName=${encodeURIComponent(
-                          item.documentName
-                        )}&correction=true`}
-                        className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold text-center transition-colors"
-                      >
-                        Upload Corrected Document
-                      </Link>
-                    </div>
+                  {canUploadCorrection && !doc ? (
+                    <span className="text-xs text-amber-200">Document version unavailable</span>
+                  ) : canUploadCorrection && doc ? (
+                    <Link
+                      href={`/client/documents/upload?caseId=${encodeURIComponent(
+                        selectedCaseId
+                      )}&itemId=${encodeURIComponent(
+                        item.id
+                      )}&itemName=${encodeURIComponent(
+                        item.documentName
+                      )}&correction=true&version=${doc.currentVersionNumber}`}
+                      className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold text-center transition-colors shrink-0"
+                    >
+                      Upload Corrected Document
+                    </Link>
                   ) : doc ? (
                     <span className="text-xs font-semibold text-emerald-300 px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-700/50 self-start sm:self-center shrink-0">
                       {item.status === "Approved"
