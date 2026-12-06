@@ -176,9 +176,9 @@ export default function ClientDocumentsPage() {
               return (
                 <div
                   key={item.id}
-                  className="rounded-2xl bg-[#0d272d] border border-[#18434d] p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                  className="rounded-2xl bg-[#0d272d] border border-[#18434d] p-4 sm:p-5 text-white grid grid-cols-[auto_1fr] items-start justify-items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center"
                 >
-                  <div className="space-y-1.5">
+                  <div className="col-span-2 space-y-1.5 sm:col-span-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-sm sm:text-base">
                         {item.documentName}

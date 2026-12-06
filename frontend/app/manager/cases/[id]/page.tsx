@@ -355,20 +355,22 @@ function CaseDetailContent() {
 
                                 {/* Action */}
                                 <td className="py-4 px-6 text-right">
-                                  {item.documentId && (
-                                    <DocumentDownloadButton
+                                  <div className="inline-flex flex-wrap items-start justify-end gap-2">
+                                    {item.documentId && (
+                                      <DocumentDownloadButton
+                                        caseId={caseData.id}
+                                        documentId={item.documentId}
+                                        fileName={item.uploadedFileName || item.documentName}
+                                      />
+                                    )}
+                                    <ItemActionCell
                                       caseId={caseData.id}
-                                      documentId={item.documentId}
-                                      fileName={item.uploadedFileName || item.documentName}
+                                      item={item}
+                                      defaultLabel={actionLabel}
+                                      onDefaultAction={handleDocumentAction}
+                                      onRouteResult={handleRouteResult}
                                     />
-                                  )}
-                                  <ItemActionCell
-                                    caseId={caseData.id}
-                                    item={item}
-                                    defaultLabel={actionLabel}
-                                    onDefaultAction={handleDocumentAction}
-                                    onRouteResult={handleRouteResult}
-                                  />
+                                  </div>
                                 </td>
                               </tr>
                             );

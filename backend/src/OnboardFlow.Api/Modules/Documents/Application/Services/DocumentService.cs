@@ -352,15 +352,27 @@ public sealed class DocumentService : IDocumentService
                 StatusCodes.Status403Forbidden, null, "Forbidden", "You do not have access to this case.");
         }
 
-        var version = await _db.DocumentVersions.AsNoTracking()
+        var versions = _db.DocumentVersions.AsNoTracking()
             .Where(v => v.DocumentId == documentId && v.Document!.CaseId == caseId &&
                 (versionNumber == null || v.VersionNumber == versionNumber))
             .OrderByDescending(v => v.VersionNumber)
-            .Select(v => new { v.Id, v.VersionNumber, v.Document!.ChecklistItemId, v.BlobName, v.OriginalFileName })
-            .FirstOrDefaultAsync(ct);
+            .Select(v => new { v.Id, v.VersionNumber, v.Document!.ChecklistItemId, v.BlobName, v.OriginalFileName });
 
-        if (version is null || (!canAccessCase && !await _caseAccess.CanReviewerDownloadAsync(
-            userId, caseId, version.ChecklistItemId, documentId, version.Id, version.VersionNumber, ct)))
+        var version = canAccessCase ? await versions.FirstOrDefaultAsync(ct) : null;
+        if (!canAccessCase)
+        {
+            await foreach (var candidate in versions.AsAsyncEnumerable().WithCancellation(ct))
+            {
+                if (await _caseAccess.CanReviewerDownloadAsync(
+                    userId, caseId, candidate.ChecklistItemId, documentId, candidate.Id, candidate.VersionNumber, ct))
+                {
+                    version = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (version is null)
         {
             return DownloadNotFound();
         }

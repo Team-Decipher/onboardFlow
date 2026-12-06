@@ -157,6 +157,14 @@ public class DocumentServiceTests
         using var reader = new StreamReader(download.Value.Content);
         Assert.Equal("original", await reader.ReadToEndAsync());
 
+        var latestAssigned = await service.DownloadAsync(caseId, documentId, null);
+        Assert.Equal("original.pdf", latestAssigned.Value!.FileName);
+        await latestAssigned.Value.Content.DisposeAsync();
+
+        access.AssignedVersion = null;
+        Assert.Equal(404, (await service.DownloadAsync(caseId, documentId, null)).StatusCode);
+        access.AssignedVersion = 1;
+
         storage.Blobs.Clear();
         Assert.Equal(404, (await service.DownloadAsync(caseId, documentId, 1)).StatusCode);
     }

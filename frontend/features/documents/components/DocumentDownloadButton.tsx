@@ -32,7 +32,7 @@ export function DocumentDownloadButton({
   }
 
   return (
-    <div>
+    <div className="inline-flex flex-col items-start sm:items-end">
       <button
         type="button"
         disabled={busy}
