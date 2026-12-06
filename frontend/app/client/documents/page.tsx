@@ -33,8 +33,13 @@ interface CaseDetailSummary {
 export default function ClientDocumentsPage() {
   const [cases, setCases] = useState<CaseDetailSummary[]>([]);
   const [selectedCaseId, setSelectedCaseId] = useState<string>("");
-  const [caseItems, setCaseItems] = useState<CaseItemSummary[]>([]);
-  const [uploadedDocs, setUploadedDocs] = useState<CaseDocumentListItem[]>([]);
+  const [caseData, setCaseData] = useState<{
+    id: string;
+    items: CaseItemSummary[];
+    documents: CaseDocumentListItem[];
+  } | null>(null);
+  const [caseError, setCaseError] = useState<{ id: string; message: string } | null>(null);
+  const [caseAttempt, setCaseAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -83,28 +88,48 @@ export default function ClientDocumentsPage() {
   useEffect(() => {
     if (!selectedCaseId) return;
 
+    const controller = new AbortController();
     const loadCaseDetailsAndDocs = async () => {
       try {
         const token = localStorage.getItem("onboardflow_token");
         const [caseRes, docs] = await Promise.all([
-          fetch(`${apiUrl}/api/onboarding/cases/${selectedCaseId}`, {
+          fetch(`${apiUrl}/api/onboarding/cases/${encodeURIComponent(selectedCaseId)}`, {
             headers: token ? { Authorization: `Bearer ${token}` } : {},
+            signal: controller.signal,
           }),
-          listCaseDocuments(selectedCaseId).catch(() => []),
+          listCaseDocuments(selectedCaseId, controller.signal),
         ]);
 
-        if (caseRes.ok) {
-          const detail = (await caseRes.json()) as CaseDetailSummary;
-          setCaseItems(detail.items ?? []);
+        if (!caseRes.ok) throw new Error("Could not load the checklist.");
+        const detail = (await caseRes.json()) as CaseDetailSummary;
+        if (!controller.signal.aborted) {
+          setCaseData({ id: selectedCaseId, items: detail.items ?? [], documents: docs });
         }
-        setUploadedDocs(docs);
       } catch {
-        setUploadedDocs([]);
+        if (!controller.signal.aborted) {
+          setCaseError({
+            id: selectedCaseId,
+            message: "Could not load requested documents for this case.",
+          });
+        }
       }
     };
 
-    loadCaseDetailsAndDocs();
-  }, [apiUrl, selectedCaseId]);
+    void loadCaseDetailsAndDocs();
+    return () => controller.abort();
+  }, [apiUrl, selectedCaseId, caseAttempt]);
+
+  const activeCase = caseData?.id === selectedCaseId ? caseData : null;
+  const activeCaseError = caseError?.id === selectedCaseId ? caseError.message : null;
+  const caseItems = activeCase?.items ?? [];
+  const uploadedDocs = activeCase?.documents ?? [];
+  const caseLoading = !!selectedCaseId && !activeCase && !activeCaseError;
+
+  function selectCase(caseId: string) {
+    setCaseData(null);
+    setCaseError(null);
+    setSelectedCaseId(caseId);
+  }
 
   const docsByItemId = new Map(
     uploadedDocs.map((d) => [d.checklistItemId, d])
@@ -127,7 +152,7 @@ export default function ClientDocumentsPage() {
             {cases.length > 1 && (
               <select
                 value={selectedCaseId}
-                onChange={(e) => setSelectedCaseId(e.target.value)}
+                onChange={(e) => selectCase(e.target.value)}
                 className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
               >
                 {cases.map((c) => (
@@ -139,7 +164,7 @@ export default function ClientDocumentsPage() {
             )}
           </div>
 
-          {loading && (
+          {(loading || caseLoading) && (
             <p className="text-sm text-slate-500">Loading checklist items...</p>
           )}
 
@@ -149,7 +174,23 @@ export default function ClientDocumentsPage() {
             </div>
           )}
 
-          {!loading && !error && caseItems.length === 0 && (
+          {activeCaseError && (
+            <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">
+              <span role="alert">{activeCaseError}</span>{" "}
+              <button
+                type="button"
+                className="font-semibold underline"
+                onClick={() => {
+                  setCaseError(null);
+                  setCaseAttempt((attempt) => attempt + 1);
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {!loading && !caseLoading && !error && !activeCaseError && caseItems.length === 0 && (
             <div className="rounded-2xl bg-[#0d272d] text-slate-200 p-6 text-sm">
               No checklist items found for your onboarding case yet.
             </div>
@@ -224,21 +265,21 @@ export default function ClientDocumentsPage() {
                     )}
                   </div>
 
-                  {canUploadCorrection ? (
-                    <div className="flex flex-col sm:items-end gap-2 shrink-0">
-                      <Link
-                        href={`/client/documents/upload?caseId=${encodeURIComponent(
-                          selectedCaseId
-                        )}&itemId=${encodeURIComponent(
-                          item.id
-                        )}&itemName=${encodeURIComponent(
-                          item.documentName
-                        )}&correction=true${doc ? `&version=${doc.currentVersionNumber}` : ""}`}
-                        className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold text-center transition-colors"
-                      >
-                        Upload Corrected Document
-                      </Link>
-                    </div>
+                  {canUploadCorrection && !doc ? (
+                    <span className="text-xs text-amber-200">Document version unavailable</span>
+                  ) : canUploadCorrection && doc ? (
+                    <Link
+                      href={`/client/documents/upload?caseId=${encodeURIComponent(
+                        selectedCaseId
+                      )}&itemId=${encodeURIComponent(
+                        item.id
+                      )}&itemName=${encodeURIComponent(
+                        item.documentName
+                      )}&correction=true&version=${doc.currentVersionNumber}`}
+                      className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold text-center transition-colors shrink-0"
+                    >
+                      Upload Corrected Document
+                    </Link>
                   ) : doc ? (
                     <span className="text-xs font-semibold text-emerald-300 px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-700/50 self-start sm:self-center shrink-0">
                       {item.status === "Approved"

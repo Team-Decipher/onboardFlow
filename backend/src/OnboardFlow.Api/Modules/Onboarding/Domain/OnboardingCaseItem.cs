@@ -6,6 +6,7 @@ namespace OnboardFlow.Api.Modules.Onboarding.Domain;
 public static class OnboardingItemStatuses
 {
     public const string Missing = "Missing";
+    public const string Submitted = "Submitted";
     public const string InReview = "In review";
     public const string NeedsCorrection = "Needs correction";
     public const string Approved = "Approved";
@@ -24,7 +25,7 @@ public class OnboardingCaseItem
     public int OrderIndex { get; set; } = 1;
 
     /// <summary>
-    /// Item status: "Approved", "In review", "Needs correction", "Missing"
+    /// Current submission and review status for the checklist item.
     /// </summary>
     public string Status { get; set; } = "Missing";
 

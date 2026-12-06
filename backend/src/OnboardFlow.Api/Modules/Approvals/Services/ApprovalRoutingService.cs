@@ -99,44 +99,41 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             fileNameSynced = true;
         }
 
-        // Guard: No assigned reviewer or missing/deactivated reviewer -> do NOT create ApprovalStep, do NOT set In review
-        if (!item.AssignedReviewerId.HasValue || item.AssignedReviewer is null)
-        {
-            if (fileNameSynced)
-            {
-                await _context.SaveChangesAsync(ct);
-            }
-
-            return new RouteDocumentResult
-            {
-                Found = true,
-                HasDocument = true,
-                Routed = false,
-                Status = item.Status,
-                ApprovalStep = null,
-                Warning = $"No reviewer is assigned to '{item.DocumentName}'. Assign a reviewer to route this document for review."
-            };
-        }
-
-        if (!item.AssignedReviewer.IsActive)
-        {
-            if (fileNameSynced)
-            {
-                await _context.SaveChangesAsync(ct);
-            }
-
-            return new RouteDocumentResult
-            {
-                Found = true,
-                HasDocument = true,
-                Routed = false,
-                Status = item.Status,
-                ApprovalStep = null,
-                Warning = $"Assigned reviewer '{item.AssignedReviewer.FullName}' for '{item.DocumentName}' is deactivated. Assign an active reviewer to route this document for review."
-            };
-        }
-
         var reviewer = item.AssignedReviewer;
+        if (!item.AssignedReviewerId.HasValue || reviewer is null || !reviewer.IsActive)
+        {
+            var statusUpdated = false;
+            if (versionNumber is > 1 &&
+                (item.Status.Equals(OnboardingItemStatuses.Rejected, StringComparison.OrdinalIgnoreCase) ||
+                 item.Status.Equals(OnboardingItemStatuses.NeedsCorrection, StringComparison.OrdinalIgnoreCase) ||
+                 item.Status.Equals("NeedsCorrection", StringComparison.OrdinalIgnoreCase)) &&
+                !await _context.ApprovalSteps.AnyAsync(step =>
+                    step.CaseChecklistItemId == item.Id &&
+                    step.Status == ApprovalStepStatus.Rejected &&
+                    step.DocumentVersionNumber >= versionNumber.Value, ct))
+            {
+                item.Status = OnboardingItemStatuses.Submitted;
+                item.UpdatedAtUtc = DateTime.UtcNow;
+                statusUpdated = true;
+            }
+
+            if (fileNameSynced || statusUpdated)
+            {
+                await _context.SaveChangesAsync(ct);
+            }
+
+            return new RouteDocumentResult
+            {
+                Found = true,
+                HasDocument = true,
+                Routed = false,
+                Status = item.Status,
+                Warning = item.AssignedReviewerId.HasValue && reviewer is not null
+                    ? $"Assigned reviewer '{reviewer.FullName}' for '{item.DocumentName}' is deactivated. Assign an active reviewer to route this document for review."
+                    : $"No reviewer is assigned to '{item.DocumentName}'. Assign a reviewer to route this document for review."
+            };
+        }
+
         var resolvedVersionNumber = versionNumber ?? 1;
 
         // Prevent duplicate Pending approval steps for the same document version
@@ -364,7 +361,7 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             var isRouted = !awaitingRouting && (activeStep is not null || isInReviewOrApproved || isRejected || isNeedsCorrection);
             if (awaitingRouting)
             {
-                itemDto.Status = "Submitted";
+                itemDto.Status = OnboardingItemStatuses.Submitted;
             }
             var isUnrouted = isUploaded && !isRouted;
 

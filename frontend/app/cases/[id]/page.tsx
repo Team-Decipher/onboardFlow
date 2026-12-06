@@ -419,6 +419,10 @@ function CaseDetailContent() {
                               </svg>
                               Pending review
                             </span>
+                          ) : item.status === "Submitted" ? (
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                              Submitted
+                            </span>
                           ) : item.status.trim().toLowerCase() === "needs correction" ||
                             item.status.trim().toLowerCase() === "needscorrection" ? (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/60">

@@ -153,6 +153,7 @@ public class CaseQueryService : ICaseQueryService
                 var mappedStatus = item.Status switch
                 {
                     "Approved" => "Approved",
+                    OnboardingItemStatuses.Submitted => OnboardingItemStatuses.Submitted,
                     "In review" or "InReview" or "Pending review" or "Pending" => "Pending review",
                     "Needs correction" or "NeedsCorrection" => "Needs correction",
                     "Rejected" => "Rejected",

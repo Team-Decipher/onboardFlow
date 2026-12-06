@@ -18,7 +18,11 @@ function UploadPageContent() {
   const version = rawVersion === null ? undefined : Number(rawVersion);
   const returnUrl = caseId ? `/client/documents?caseId=${encodeURIComponent(caseId)}` : "/client/documents";
 
-  if (!caseId || !itemId || (version !== undefined && (!Number.isSafeInteger(version) || version < 1))) {
+  if (
+    !caseId || !itemId ||
+    (isCorrectionUpload && version === undefined) ||
+    (version !== undefined && (!Number.isSafeInteger(version) || version < 1))
+  ) {
     return (
       <div className="rounded-2xl bg-[#0d272d] border border-[#18434d] p-6 text-slate-200 max-w-xl">
         <p className="text-sm">
