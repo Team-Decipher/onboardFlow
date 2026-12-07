@@ -29,6 +29,7 @@ export default function ClientDocumentsPage() {
   const [loadedCase, setLoadedCase] = useState<LoadedCase | null>(null);
   const [casesError, setCasesError] = useState<string | null>(null);
   const [caseError, setCaseError] = useState<{ id: string; message: string } | null>(null);
+  const [caseAttempt, setCaseAttempt] = useState(0);
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
   useEffect(() => {
@@ -98,13 +99,13 @@ export default function ClientDocumentsPage() {
 
     void loadCase();
     return () => controller.abort();
-  }, [apiUrl, clientToken, selectedCaseId]);
+  }, [apiUrl, clientToken, selectedCaseId, caseAttempt]);
 
   const activeCase = loadedCase?.id === selectedCaseId ? loadedCase : null;
   const caseItems = activeCase?.items ?? [];
   const uploadedDocs = activeCase?.documents ?? [];
-  const error = casesError ?? (caseError?.id === selectedCaseId ? caseError.message : null);
-  const loading = !error && (!cases || (!!selectedCaseId && !activeCase));
+  const activeCaseError = caseError?.id === selectedCaseId ? caseError.message : null;
+  const loading = !casesError && !activeCaseError && (!cases || (!!selectedCaseId && !activeCase));
 
   function selectCase(caseId: string) {
     setLoadedCase(null);
@@ -153,16 +154,32 @@ export default function ClientDocumentsPage() {
             <p className="text-sm text-slate-500">Loading checklist items...</p>
           )}
 
-          {error && (
+          {casesError && (
             <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">
-              <span role="alert">{error}</span>{" "}
+              <span role="alert">{casesError}</span>{" "}
               <button type="button" className="font-semibold underline" onClick={() => window.location.reload()}>
                 Retry
               </button>
             </div>
           )}
 
-          {!loading && !error && caseItems.length === 0 && (
+          {activeCaseError && (
+            <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">
+              <span role="alert">{activeCaseError}</span>{" "}
+              <button
+                type="button"
+                className="font-semibold underline"
+                onClick={() => {
+                  setCaseError(null);
+                  setCaseAttempt((attempt) => attempt + 1);
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {!loading && !casesError && !activeCaseError && caseItems.length === 0 && (
             <div className="rounded-2xl bg-[#0d272d] text-slate-200 p-6 text-sm">
               {selectedCaseId ? "No documents have been requested for this case." : "You have no onboarding cases."}
             </div>

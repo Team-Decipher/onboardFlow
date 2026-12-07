@@ -69,6 +69,14 @@ public sealed class CaseAccessAdapter : ICaseAccess
             .Where(i => i.Id == checklistItemId)
             .Select(i => i.Status)
             .FirstOrDefaultAsync(ct);
+
+    public Task<int?> GetLastRejectedVersionAsync(
+        Guid caseId, Guid checklistItemId, Guid documentId, CancellationToken ct = default) =>
+        _appDb.ApprovalSteps.AsNoTracking()
+            .Where(step => step.OnboardingCaseId == caseId && step.CaseChecklistItemId == checklistItemId &&
+                           (step.DocumentId == documentId || step.DocumentId == null) &&
+                           step.Status == ApprovalStepStatus.Rejected)
+            .MaxAsync(step => (int?)step.DocumentVersionNumber, ct);
 }
 
 public sealed class ChecklistItemReaderAdapter : IChecklistItemReader

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Modules.Documents.Application.Abstractions;
 using OnboardFlow.Api.Modules.Documents.Application.DTOs;
@@ -135,6 +136,12 @@ public sealed class DocumentService : IDocumentService
                 validation.ErrorMessage ?? "The uploaded file was rejected.");
         }
 
+        var document = await _db.Documents
+            .Include(d => d.Versions)
+            .FirstOrDefaultAsync(
+                d => d.CaseId == command.CaseId && d.ChecklistItemId == command.ChecklistItemId,
+                ct);
+        var currentVersion = document?.Versions.Max(v => (int?)v.VersionNumber) ?? 0;
         var itemStatus = await _caseAccess.GetChecklistItemStatusAsync(command.ChecklistItemId, ct);
         if (itemStatus is null)
         {
@@ -145,27 +152,36 @@ public sealed class DocumentService : IDocumentService
                 "Case or checklist item not found.");
         }
 
-        var document = await _db.Documents
-            .Include(d => d.Versions)
-            .FirstOrDefaultAsync(
-                d => d.CaseId == command.CaseId && d.ChecklistItemId == command.ChecklistItemId,
-                ct);
-        var isReplacement = document is not null;
-        if (isReplacement &&
-            !string.Equals(itemStatus, OnboardingItemStatuses.NeedsCorrection, StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(itemStatus, OnboardingItemStatuses.Rejected, StringComparison.OrdinalIgnoreCase))
+        if (command.ExpectedVersion is int expectedVersion && (currentVersion == 0 || expectedVersion != currentVersion))
         {
-            return DocumentOperationResult<UploadDocumentResponseDto>.Fail(
-                StatusCodes.Status409Conflict,
-                "document_not_replaceable",
-                "Document Cannot Be Replaced",
-                "A replacement can only be uploaded after the document is returned for correction or rejected.");
+            return UploadConflict();
+        }
+
+        var isReplacement = document is not null;
+        if (document is not null)
+        {
+            if (!string.Equals(itemStatus, OnboardingItemStatuses.NeedsCorrection, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(itemStatus, "NeedsCorrection", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(itemStatus, OnboardingItemStatuses.Rejected, StringComparison.OrdinalIgnoreCase))
+            {
+                return DocumentOperationResult<UploadDocumentResponseDto>.Fail(
+                    StatusCodes.Status409Conflict,
+                    "document_not_replaceable",
+                    "Document Cannot Be Replaced",
+                    "A replacement can only be uploaded after the document is returned for correction or rejected.");
+            }
+
+            // A saved replacement can exist while reviewer routing is still pending.
+            var rejectedVersion = await _caseAccess.GetLastRejectedVersionAsync(
+                command.CaseId, command.ChecklistItemId, document.Id, ct);
+            if (rejectedVersion is int lastRejected && currentVersion > lastRejected)
+            {
+                return UploadConflict();
+            }
         }
 
         var documentId = document?.Id ?? Guid.NewGuid();
-        var versionNumber = document is null || document.Versions.Count == 0
-            ? 1
-            : document.Versions.Max(v => v.VersionNumber) + 1;
+        var versionNumber = currentVersion + 1;
         var now = DateTime.UtcNow;
         var blobName = $"cases/{command.CaseId}/{documentId}/v{versionNumber}/{Guid.NewGuid():N}";
 
@@ -209,6 +225,15 @@ public sealed class DocumentService : IDocumentService
         try
         {
             await PersistWithAuditAsync(document, version, isReplacement, userId.Value, ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.UniqueViolation,
+                ConstraintName: "IX_document_versions_document_id_version_number" or "IX_documents_case_id_checklist_item_id"
+            })
+        {
+            await CompensateDeleteBlobAsync(blobName);
+            return UploadConflict();
         }
         catch (Exception ex)
         {
@@ -457,6 +482,11 @@ public sealed class DocumentService : IDocumentService
             }
         }
     }
+
+    private static DocumentOperationResult<UploadDocumentResponseDto> UploadConflict() =>
+        DocumentOperationResult<UploadDocumentResponseDto>.Fail(
+            StatusCodes.Status409Conflict, "document_version_changed", "Document Changed",
+            "Reload your documents to see the latest submission before uploading again.");
 
     private async Task CompensateDeleteBlobAsync(string blobName)
     {

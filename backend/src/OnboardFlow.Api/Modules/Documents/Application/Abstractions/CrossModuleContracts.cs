@@ -13,6 +13,8 @@ public interface ICaseAccess
         CancellationToken ct = default);
     Task<bool> ChecklistItemBelongsToCaseAsync(Guid caseId, Guid checklistItemId, CancellationToken ct = default);
     Task<string?> GetChecklistItemStatusAsync(Guid checklistItemId, CancellationToken ct = default);
+    Task<int?> GetLastRejectedVersionAsync(
+        Guid caseId, Guid checklistItemId, Guid documentId, CancellationToken ct = default);
 }
 
 public sealed record ChecklistItemInfo(

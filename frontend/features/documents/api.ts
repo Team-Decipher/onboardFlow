@@ -36,6 +36,10 @@ export function mapDocumentErrorMessage(
         serverDetail ||
         `This file is too large to upload. Maximum allowed file size is ${MAX_UPLOAD_FILE_SIZE_LABEL}.`
       );
+    case "document_version_changed":
+      return "The submission has changed. Return to your documents to see the latest version.";
+    case "document_not_replaceable":
+      return "This document no longer needs correction. Return to your documents to see its status.";
     case "document_exists":
       return "A document was already uploaded for this item.";
     case "unsupported_file_type":
@@ -66,7 +70,8 @@ export function uploadDocumentWithProgress(
   caseId: string,
   itemId: string,
   file: File,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  expectedVersion?: number
 ): Promise<UploadDocumentResponse> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -119,6 +124,9 @@ export function uploadDocumentWithProgress(
 
     const formData = new FormData();
     formData.append("file", file);
+    if (expectedVersion !== undefined) {
+      formData.append("expectedVersion", String(expectedVersion));
+    }
     xhr.send(formData);
   });
 }

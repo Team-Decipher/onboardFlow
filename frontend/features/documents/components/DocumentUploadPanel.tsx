@@ -17,6 +17,7 @@ interface DocumentUploadPanelProps {
   itemId: string;
   itemName?: string;
   isCorrectionUpload?: boolean;
+  expectedVersion?: number;
   onSuccess?: (response: UploadDocumentResponse) => void;
 }
 
@@ -31,6 +32,7 @@ export function DocumentUploadPanel({
   itemId,
   itemName,
   isCorrectionUpload = false,
+  expectedVersion,
   onSuccess,
 }: DocumentUploadPanelProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -45,7 +47,7 @@ export function DocumentUploadPanel({
   const [isDragging, setIsDragging] = useState(false);
 
   const handleFileChosen = (file: File | null) => {
-    if (!file) return;
+    if (!file || state === "uploading" || state === "success") return;
     const clientValidation = validateClientSelectedFile(file);
     if (!clientValidation.valid) {
       setSelectedFile(null);
@@ -88,7 +90,8 @@ export function DocumentUploadPanel({
         caseId,
         itemId,
         selectedFile,
-        (pct) => setProgress(pct)
+        setProgress,
+        expectedVersion
       );
       setProgress(100);
       setUploadedDoc(response);
@@ -117,6 +120,10 @@ export function DocumentUploadPanel({
       inputRef.current.value = "";
     }
   };
+
+  const hasStaleSubmission =
+    errorCode === "document_version_changed" || errorCode === "document_not_replaceable";
+  const documentsUrl = `/client/documents?caseId=${encodeURIComponent(caseId)}`;
 
   return (
     <div className="w-full max-w-2xl rounded-2xl bg-[#0d272d] border border-[#18434d] p-5 sm:p-7 text-slate-100 shadow-xl">
@@ -168,7 +175,7 @@ export function DocumentUploadPanel({
         </p>
         <button
           type="button"
-          disabled={state === "uploading"}
+          disabled={state === "uploading" || state === "success" || hasStaleSubmission}
           onClick={() => inputRef.current?.click()}
           className="px-4 py-2 rounded-lg bg-[#143d46] hover:bg-[#1a4f5b] text-cyan-200 text-xs font-semibold transition-colors disabled:opacity-50"
         >
@@ -223,7 +230,9 @@ export function DocumentUploadPanel({
           className="mt-4 rounded-xl bg-red-950/60 border border-red-700/60 px-4 py-3 text-xs text-red-200 flex items-center justify-between gap-3"
         >
           <span>{errorMessage}</span>
-          {selectedFile &&
+          {hasStaleSubmission ? (
+            <a href={documentsUrl} className="font-semibold underline shrink-0">View documents</a>
+          ) : selectedFile &&
           errorCode !== "unsupported_file_type" &&
           errorCode !== "file_too_large" ? (
             <button
@@ -287,7 +296,7 @@ export function DocumentUploadPanel({
       <div className="mt-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
         <button
           type="button"
-          disabled={!selectedFile || state === "uploading" || state === "success"}
+          disabled={!selectedFile || state === "uploading" || state === "success" || hasStaleSubmission}
           onClick={handleUpload}
           className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
@@ -301,7 +310,7 @@ export function DocumentUploadPanel({
       {state === "success" && (
         <div className="mt-3 text-right">
           <a
-            href={`/client/documents?caseId=${encodeURIComponent(caseId)}`}
+            href={documentsUrl}
             className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 underline"
           >
             View updated documents
