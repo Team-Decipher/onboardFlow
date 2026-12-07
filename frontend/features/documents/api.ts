@@ -124,13 +124,15 @@ export function uploadDocumentWithProgress(
 }
 
 export async function listCaseDocuments(
-  caseId: string
+  caseId: string,
+  signal?: AbortSignal
 ): Promise<CaseDocumentListItem[]> {
   const token = getToken();
   const res = await fetch(
     `${getApiUrl()}/api/cases/${encodeURIComponent(caseId)}/documents`,
     {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal,
     }
   );
 
