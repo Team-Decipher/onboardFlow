@@ -15,16 +15,19 @@ interface RoleGuardProps {
 export function RoleGuard({
   children,
   allowedRoles,
-  loginPath = "/login",
+  loginPath,
 }: RoleGuardProps) {
   const router = useRouter();
-  const { user, isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading, logout } = useAuth();
+  const unauthenticatedLoginPath =
+    loginPath ?? (user?.role === "Client" ? "/client/login" : "/login");
+  const workspacePath = user?.role === "Client" ? "/your-onboarding" : "/dashboard";
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
-      router.push(loginPath);
+      router.push(unauthenticatedLoginPath);
     }
-  }, [isLoading, isAuthenticated, loginPath, router]);
+  }, [isLoading, isAuthenticated, unauthenticatedLoginPath, router]);
 
   if (isLoading) {
     return (
@@ -71,20 +74,14 @@ export function RoleGuard({
 
           <div className="mt-6 flex flex-col gap-2">
             <Link
-              href="/dashboard"
+              href={workspacePath}
               className="w-full py-2.5 px-4 bg-[#0b7c74] hover:bg-[#096963] text-white font-semibold text-xs rounded-xl transition-colors shadow-sm"
             >
               Return to your workspace
             </Link>
             <button
               type="button"
-              onClick={() => {
-                localStorage.removeItem("onboardflow_token");
-                localStorage.removeItem("onboardflow_user");
-                document.cookie = "onboardflow_token=; path=/; max-age=0";
-                document.cookie = "onboardflow_role=; path=/; max-age=0";
-                router.push(loginPath);
-              }}
+              onClick={logout}
               className="text-xs text-slate-500 hover:text-slate-800 transition-colors py-1"
             >
               Sign in with another account

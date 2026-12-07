@@ -111,7 +111,7 @@ export default function ClientDocumentsPage() {
   );
 
   return (
-    <RoleGuard allowedRoles={["Client"]}>
+    <RoleGuard allowedRoles={["Client"]} loginPath="/client/login">
       <WorkspaceLayout breadcrumb="Your documents">
         <div className="max-w-4xl mx-auto space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

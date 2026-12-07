@@ -20,6 +20,29 @@ function subscribe(callback: () => void) {
 
 const emptySubscribe = () => () => {};
 
+function isTokenExpired(token: string): boolean {
+  try {
+    const payload = token.split(".")[1];
+    if (!payload) return true;
+
+    const normalizedPayload = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const decodedPayload = atob(
+      normalizedPayload.padEnd(Math.ceil(normalizedPayload.length / 4) * 4, "=")
+    );
+    const claims: unknown = JSON.parse(decodedPayload);
+
+    return (
+      typeof claims !== "object" ||
+      claims === null ||
+      !("exp" in claims) ||
+      typeof claims.exp !== "number" ||
+      claims.exp <= Date.now() / 1000
+    );
+  } catch {
+    return true;
+  }
+}
+
 export function useAuth() {
   const router = useRouter();
 
@@ -51,6 +74,7 @@ export function useAuth() {
   }
 
   const isClient = user?.role === "Client";
+  const isAuthenticated = !!token && !!user && !isTokenExpired(token);
   const logout = useCallback(() => {
     const loginPath = isClient ? "/client/login" : "/login";
     localStorage.removeItem("onboardflow_token");
@@ -67,6 +91,6 @@ export function useAuth() {
     isLoading: !isMounted,
     logout,
     initials: getInitials(user?.fullName),
-    isAuthenticated: !!token && !!user,
+    isAuthenticated,
   };
 }

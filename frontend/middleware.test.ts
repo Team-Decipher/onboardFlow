@@ -41,6 +41,35 @@ describe("client and staff route middleware", () => {
     expect(redirectPath(middleware(loginRequest))).toBe("/your-onboarding");
   });
 
+  it("redirects authenticated staff away from client login", () => {
+    for (const role of ["Administrator", "OnboardingManager", "Reviewer"]) {
+      expect(
+        redirectPath(middleware(makeRequest("/client/login", role, "staff-token")))
+      ).toBe("/dashboard");
+    }
+  });
+
+  it("allows client login for missing tokens or unrecognized roles", () => {
+    expect(middleware(makeRequest("/client/login")).headers.get("x-middleware-next")).toBe("1");
+    expect(
+      middleware(makeRequest("/client/login", "UnknownRole", "unknown-role-token")).headers.get(
+        "x-middleware-next"
+      )
+    ).toBe("1");
+  });
+
+  it("redirects Client users from staff login to the client portal", () => {
+    expect(
+      redirectPath(middleware(makeRequest("/login", "Client", "client-token")))
+    ).toBe("/your-onboarding");
+  });
+
+  it("redirects authenticated staff from staff login to the dashboard", () => {
+    expect(
+      redirectPath(middleware(makeRequest("/login", "Reviewer", "staff-token")))
+    ).toBe("/dashboard");
+  });
+
   it("blocks staff roles from client-only pages", () => {
     for (const role of ["Administrator", "Reviewer", "OnboardingManager"]) {
       const request = makeRequest("/your-onboarding", role, "test-token");

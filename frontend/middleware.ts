@@ -47,6 +47,13 @@ export function middleware(request: NextRequest) {
       return NextResponse.redirect(new URL('/your-onboarding', request.url));
     }
 
+    if (
+      token &&
+      ['Administrator', 'OnboardingManager', 'Reviewer'].includes(role ?? '')
+    ) {
+      return NextResponse.redirect(new URL('/dashboard', request.url));
+    }
+
     return NextResponse.next();
   }
 
