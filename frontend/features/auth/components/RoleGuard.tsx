@@ -9,17 +9,25 @@ import { UserRole } from "../types/auth.types";
 interface RoleGuardProps {
   children: React.ReactNode;
   allowedRoles?: UserRole[];
+  loginPath?: string;
 }
 
-export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
+export function RoleGuard({
+  children,
+  allowedRoles,
+  loginPath,
+}: RoleGuardProps) {
   const router = useRouter();
-  const { user, isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading, logout } = useAuth();
+  const unauthenticatedLoginPath =
+    loginPath ?? (user?.role === "Client" ? "/client/login" : "/login");
+  const workspacePath = user?.role === "Client" ? "/your-onboarding" : "/dashboard";
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
-      router.push("/login");
+      router.push(unauthenticatedLoginPath);
     }
-  }, [isLoading, isAuthenticated, router]);
+  }, [isLoading, isAuthenticated, unauthenticatedLoginPath, router]);
 
   if (isLoading) {
     return (
@@ -66,18 +74,14 @@ export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
 
           <div className="mt-6 flex flex-col gap-2">
             <Link
-              href="/dashboard"
+              href={workspacePath}
               className="w-full py-2.5 px-4 bg-[#0b7c74] hover:bg-[#096963] text-white font-semibold text-xs rounded-xl transition-colors shadow-sm"
             >
               Return to your workspace
             </Link>
             <button
               type="button"
-              onClick={() => {
-                localStorage.removeItem("onboardflow_token");
-                localStorage.removeItem("onboardflow_user");
-                router.push("/login");
-              }}
+              onClick={logout}
               className="text-xs text-slate-500 hover:text-slate-800 transition-colors py-1"
             >
               Sign in with another account

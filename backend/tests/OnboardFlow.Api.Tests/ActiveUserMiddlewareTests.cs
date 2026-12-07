@@ -103,6 +103,32 @@ public class ActiveUserMiddlewareTests
     }
 
     [Fact]
+    public async Task InvokeAsync_WhenAuthenticatedUserWasDeleted_Returns403AndDoesNotCallNext()
+    {
+        using var db = CreateDbContext();
+        var wasNextCalled = false;
+        RequestDelegate next = (ctx) =>
+        {
+            wasNextCalled = true;
+            return Task.CompletedTask;
+        };
+
+        var middleware = new ActiveUserMiddleware(next);
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim("userId", Guid.NewGuid().ToString()),
+            new Claim(ClaimTypes.Role, AppRoles.Client)
+        }, "TestAuth"));
+
+        await middleware.InvokeAsync(context, db);
+
+        Assert.False(wasNextCalled);
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+    }
+
+    [Fact]
     public async Task InvokeAsync_WhenUnauthenticated_CallsNextMiddleware()
     {
         // Arrange

@@ -1,10 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useAuth } from "@/features/auth/hooks/useAuth";
 
 export default function UnauthorizedPage() {
-  const router = useRouter();
+  const { user, isAuthenticated, logout } = useAuth();
+  const isClient = user?.role === "Client";
+  const loginPath = isClient ? "/client/login" : "/login";
+  const workspacePath = isAuthenticated
+    ? isClient
+      ? "/your-onboarding"
+      : "/dashboard"
+    : loginPath;
 
   return (
     <div className="min-h-screen bg-[#0d272d] text-white flex flex-col justify-center items-center px-6">
@@ -34,20 +41,14 @@ export default function UnauthorizedPage() {
 
         <div className="mt-6 flex flex-col gap-2">
           <Link
-            href="/dashboard"
+            href={workspacePath}
             className="w-full py-2.5 px-4 bg-[#0b7c74] hover:bg-[#096963] text-white font-semibold text-xs rounded-xl transition-colors shadow-sm"
           >
-            Return to your workspace
+            {isAuthenticated ? "Return to your workspace" : "Sign in to your workspace"}
           </Link>
           <button
             type="button"
-            onClick={() => {
-              localStorage.removeItem("onboardflow_token");
-              localStorage.removeItem("onboardflow_user");
-              document.cookie = "onboardflow_token=; path=/; max-age=0";
-              document.cookie = "onboardflow_role=; path=/; max-age=0";
-              router.push("/login");
-            }}
+            onClick={logout}
             className="text-xs text-slate-500 hover:text-slate-800 transition-colors py-1"
           >
             Sign in with another account
