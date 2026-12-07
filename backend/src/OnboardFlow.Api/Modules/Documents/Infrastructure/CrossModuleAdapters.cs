@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using OnboardFlow.Api.Data;
+using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Approvals.DTOs;
 using OnboardFlow.Api.Modules.Approvals.Services;
 using OnboardFlow.Api.Modules.Documents.Application.Abstractions;
@@ -44,6 +45,18 @@ public sealed class CaseAccessAdapter : ICaseAccess
                             (user.ClientOrganisationId != null && c.ClientOrganisationId == user.ClientOrganisationId)),
                 ct);
     }
+
+    public Task<bool> CanReviewerDownloadAsync(
+        Guid userId, Guid caseId, Guid checklistItemId, Guid documentId, Guid versionId, int versionNumber,
+        CancellationToken ct = default) =>
+        _appDb.ApprovalSteps.AsNoTracking().AnyAsync(step =>
+            step.ReviewerId == userId && step.OnboardingCaseId == caseId &&
+            step.CaseChecklistItemId == checklistItemId &&
+            (step.Status == ApprovalStepStatus.Pending || step.Status == ApprovalStepStatus.Approved ||
+             step.Status == ApprovalStepStatus.Rejected) &&
+            (step.DocumentVersionId == versionId ||
+             (step.DocumentVersionId == null && (step.DocumentId == documentId || step.DocumentId == null) &&
+              step.DocumentVersionNumber == versionNumber)), ct);
 
     public Task<bool> ChecklistItemBelongsToCaseAsync(Guid caseId, Guid checklistItemId, CancellationToken ct = default) =>
         _appDb.OnboardingCaseItems

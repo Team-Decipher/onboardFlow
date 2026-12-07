@@ -3,6 +3,7 @@
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { DocumentDownloadButton } from "@/features/documents/components/DocumentDownloadButton";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
 import { StatusBadge } from "@/features/onboarding/components/StatusBadge";
@@ -193,29 +194,15 @@ function ReviewDocumentDetailContent() {
                   </p>
                 </div>
 
-                {/* Download Slot (US-24) */}
-                <div className="relative group self-start sm:self-auto">
-                  <button
-                    type="button"
-                    disabled
-                    title="Available with document download (US-24)"
-                    aria-label="Download (Available with document download US-24)"
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-400 cursor-not-allowed shadow-2xs"
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={1.8}
-                        d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"
-                      />
-                    </svg>
-                    <span>Download</span>
-                  </button>
-                  <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute right-0 top-full mt-1.5 z-10 w-max rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] text-white shadow-md">
-                    Available with document download (US-24)
-                  </div>
-                </div>
+                {task.documentId && (
+                  <DocumentDownloadButton
+                    key={task.approvalStepId}
+                    caseId={task.caseId}
+                    documentId={task.documentId}
+                    fileName={task.fileName}
+                    version={task.versionNumber}
+                  />
+                )}
               </div>
 
               {/* Two-Column Review Workspace */}
