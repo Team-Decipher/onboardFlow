@@ -60,6 +60,9 @@ function CasesContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [filtersLoading, setFiltersLoading] = useState(false);
+  const [filtersError, setFiltersError] = useState<string | null>(null);
+  const [filtersReloadNonce, setFiltersReloadNonce] = useState(0);
 
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -75,19 +78,39 @@ function CasesContent() {
         };
 
         const filtersRes = await fetch(`${apiUrl}/api/cases/filters`, { headers });
-        if (!isCancelled && filtersRes.ok) {
-          const filterData: FilterOptions = await filtersRes.json();
-          if (filterData) {
-            setFilterOptions({
-              stages: filterData.stages ?? [],
-              owners: filterData.owners ?? [],
-              clientTypes: filterData.clientTypes ?? [],
-              statuses: filterData.statuses ?? [],
-            });
+        if (isCancelled) return;
+
+        if (filtersRes.ok) {
+          const filterData = (await filtersRes.json()) as Partial<FilterOptions> | null;
+          if (isCancelled) return;
+          if (!filterData || typeof filterData !== "object") {
+            setFiltersError("Received invalid filter options from the server.");
+            return;
           }
+          setFilterOptions({
+            stages: Array.isArray(filterData.stages) ? filterData.stages : [],
+            owners: Array.isArray(filterData.owners) ? filterData.owners : [],
+            clientTypes: Array.isArray(filterData.clientTypes) ? filterData.clientTypes : [],
+            statuses: Array.isArray(filterData.statuses) ? filterData.statuses : [],
+          });
+          setFiltersError(null);
+        } else if (filtersRes.status === 401) {
+          setFiltersError("Your session has expired or you are not signed in. Unable to load filter options.");
+        } else if (filtersRes.status === 403) {
+          setFiltersError("You do not have permission to load filter options.");
+        } else if (filtersRes.status === 404) {
+          setFiltersError("Filter options were not found (404). Please try again.");
+        } else {
+          setFiltersError(`Unable to load filter options (${filtersRes.status}). Please try again.`);
         }
       } catch {
-        // Filter options will remain empty if unreachable; main cases fetch surfaces error
+        if (!isCancelled) {
+          setFiltersError("Unable to load filter options. Please check your connection and try again.");
+        }
+      } finally {
+        if (!isCancelled) {
+          setFiltersLoading(false);
+        }
       }
     }
 
@@ -95,7 +118,7 @@ function CasesContent() {
     return () => {
       isCancelled = true;
     };
-  }, [apiUrl]);
+  }, [apiUrl, filtersReloadNonce]);
 
   useEffect(() => {
     let isCancelled = false;
@@ -352,6 +375,26 @@ function CasesContent() {
               Clear filters
             </button>
           </div>
+
+          {/* Filter Options Error State */}
+          {filtersError && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
+              <span className="font-medium">{filtersError}</span>
+              <button
+                type="button"
+                aria-label="Retry loading filter options"
+                disabled={filtersLoading}
+                onClick={() => {
+                  setFiltersLoading(true);
+                  setFiltersError(null);
+                  setFiltersReloadNonce((n) => n + 1);
+                }}
+                className="px-3 py-1.5 bg-white hover:bg-amber-100 text-amber-800 disabled:opacity-60 font-semibold rounded-lg border border-amber-200 transition self-start sm:self-auto cursor-pointer disabled:cursor-not-allowed"
+              >
+                {filtersLoading ? "Retrying..." : "Retry"}
+              </button>
+            </div>
+          )}
 
           {/* API Error State */}
           {error && (
