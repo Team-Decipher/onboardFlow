@@ -80,6 +80,22 @@ public sealed class DocumentsController : ControllerBase
         return Ok(result.Value);
     }
 
+    [HttpGet("api/cases/{caseId:guid}/documents/{documentId:guid}/download")]
+    [Authorize(Roles = $"{AppRoles.Client},{AppRoles.OnboardingManager},{AppRoles.Administrator},{AppRoles.Reviewer}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Download(
+        Guid caseId, Guid documentId, [FromQuery] int? version, CancellationToken ct)
+    {
+        var result = await _documentService.DownloadAsync(caseId, documentId, version, ct);
+        if (!result.IsSuccess)
+        {
+            return ToProblemResult(result.StatusCode, result.ErrorCode, result.ErrorTitle, result.ErrorDetail);
+        }
+
+        Response.Headers.XContentTypeOptions = "nosniff";
+        return File(result.Value!.Content, "application/octet-stream", result.Value.FileName);
+    }
+
     private ObjectResult ToProblemResult(int statusCode, string? code, string? title, string? detail)
     {
         var problem = new ProblemDetails

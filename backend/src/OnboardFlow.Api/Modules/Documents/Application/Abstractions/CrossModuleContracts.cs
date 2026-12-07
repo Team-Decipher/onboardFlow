@@ -8,6 +8,9 @@ public interface ICaseAccess
 {
     Task<bool> CaseExistsAsync(Guid caseId, CancellationToken ct = default);
     Task<bool> CanClientAccessCaseAsync(Guid userId, Guid caseId, CancellationToken ct = default);
+    Task<bool> CanReviewerDownloadAsync(
+        Guid userId, Guid caseId, Guid checklistItemId, Guid documentId, Guid versionId, int versionNumber,
+        CancellationToken ct = default);
     Task<bool> ChecklistItemBelongsToCaseAsync(Guid caseId, Guid checklistItemId, CancellationToken ct = default);
     Task<string?> GetChecklistItemStatusAsync(Guid checklistItemId, CancellationToken ct = default);
     Task<int?> GetLastRejectedVersionAsync(

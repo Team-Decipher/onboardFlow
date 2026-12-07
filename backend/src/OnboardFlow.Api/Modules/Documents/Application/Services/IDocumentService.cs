@@ -22,6 +22,9 @@ public interface IDocumentService
         UploadDocumentCommand command,
         CancellationToken ct = default);
 
+    Task<DocumentOperationResult<DocumentDownloadDto>> DownloadAsync(
+        Guid caseId, Guid documentId, int? versionNumber, CancellationToken ct = default);
+
     Task<DocumentOperationResult<IReadOnlyList<CaseDocumentListItemDto>>> ListForCaseAsync(
         Guid caseId,
         CancellationToken ct = default);

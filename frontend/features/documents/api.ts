@@ -150,3 +150,39 @@ export async function listCaseDocuments(
 
   return (await res.json()) as CaseDocumentListItem[];
 }
+
+export async function downloadCaseDocument(
+  caseId: string,
+  documentId: string,
+  fileName: string,
+  version?: number
+): Promise<void> {
+  const token = getToken();
+  const url = new URL(
+    `${getApiUrl()}/api/cases/${encodeURIComponent(caseId)}/documents/${encodeURIComponent(documentId)}/download`
+  );
+  if (version !== undefined) url.searchParams.set("version", String(version));
+
+  const response = await fetch(url, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    cache: "no-store",
+  });
+  if (response.status === 401 || response.status === 403) {
+    throw new Error("You do not have permission to download this document.");
+  }
+  if (response.status === 404) {
+    throw new Error("This document version is unavailable.");
+  }
+  if (!response.ok) {
+    throw new Error("Download failed. Please try again.");
+  }
+
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = fileName || "document";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}

@@ -2,133 +2,118 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { DocumentDownloadButton } from "@/features/documents/components/DocumentDownloadButton";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
+import { useAuth } from "@/features/auth/hooks/useAuth";
 import { ALLOWED_FILE_TYPE_LABELS } from "@/features/documents/allowedFileTypes";
 import { listCaseDocuments } from "@/features/documents/api";
 import { CaseDocumentListItem } from "@/features/documents/types";
+import {
+  OnboardingCaseDetail,
+  OnboardingCaseListResponse,
+  OnboardingCaseSummary,
+} from "@/features/onboarding/types/onboarding.types";
 
-interface CaseItemSummary {
+interface LoadedCase {
   id: string;
-  documentName: string;
-  isRequired: boolean;
-  status: string;
-  rejectionComment?: string | null;
-  rejectionReviewerName?: string | null;
-  rejectionReviewedAtUtc?: string | null;
-  reviewedAtUtc?: string | null;
-  currentApprovalStep?: {
-    reviewerName?: string;
-    decisionComment?: string | null;
-    reviewedAtUtc?: string | null;
-  } | null;
-}
-
-interface CaseDetailSummary {
-  id: string;
-  referenceCode?: string;
-  items?: CaseItemSummary[];
+  items: OnboardingCaseDetail["items"];
+  documents: CaseDocumentListItem[];
 }
 
 export default function ClientDocumentsPage() {
-  const [cases, setCases] = useState<CaseDetailSummary[]>([]);
-  const [selectedCaseId, setSelectedCaseId] = useState<string>("");
-  const [caseData, setCaseData] = useState<{
-    id: string;
-    items: CaseItemSummary[];
-    documents: CaseDocumentListItem[];
-  } | null>(null);
+  const { token, user } = useAuth();
+  const clientToken = user?.role === "Client" ? token : null;
+  const [cases, setCases] = useState<OnboardingCaseSummary[] | null>(null);
+  const [selectedCaseId, setSelectedCaseId] = useState("");
+  const [loadedCase, setLoadedCase] = useState<LoadedCase | null>(null);
+  const [casesError, setCasesError] = useState<string | null>(null);
   const [caseError, setCaseError] = useState<{ id: string; message: string } | null>(null);
   const [caseAttempt, setCaseAttempt] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
   useEffect(() => {
+    if (!clientToken) return;
+    const controller = new AbortController();
     const loadCases = async () => {
-      setLoading(true);
-      setError(null);
       try {
-        const token = localStorage.getItem("onboardflow_token");
-        const res = await fetch(`${apiUrl}/api/onboarding/cases`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (!res.ok) {
-          throw new Error("Could not load your onboarding cases.");
-        }
-        const raw = (await res.json()) as
-          | CaseDetailSummary[]
-          | { items?: CaseDetailSummary[] };
-        const data = Array.isArray(raw) ? raw : raw.items ?? [];
+        const headers = { Authorization: `Bearer ${clientToken}` };
+        const data: OnboardingCaseSummary[] = [];
+        let page = 1;
+        let totalPages = 1;
+
+        do {
+          const response = await fetch(`${apiUrl}/api/onboarding/cases?page=${page}&pageSize=100`, {
+            headers,
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error("Could not load your onboarding cases.");
+          const result = (await response.json()) as OnboardingCaseListResponse | OnboardingCaseSummary[];
+          if (Array.isArray(result)) {
+            data.push(...result);
+            break;
+          }
+          data.push(...result.items);
+          totalPages = result.totalPages;
+          page++;
+        } while (page <= totalPages);
+
+        if (controller.signal.aborted) return;
+        const requested = new URLSearchParams(window.location.search).get("caseId");
         setCases(data);
-        if (data.length > 0) {
-          const requestedCaseId =
-            typeof window !== "undefined"
-              ? new URLSearchParams(window.location.search).get("caseId")
-              : null;
-          setSelectedCaseId(
-            data.some((item) => item.id === requestedCaseId)
-              ? requestedCaseId!
-              : data[0].id
-          );
-        }
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to load onboarding cases."
-        );
-      } finally {
-        setLoading(false);
+        setSelectedCaseId(data.find((item) => item.id === requested)?.id ?? data[0]?.id ?? "");
+      } catch {
+        if (!controller.signal.aborted) setCasesError("Could not load your onboarding cases.");
       }
     };
 
-    loadCases();
-  }, [apiUrl]);
+    void loadCases();
+    return () => controller.abort();
+  }, [apiUrl, clientToken]);
 
   useEffect(() => {
-    if (!selectedCaseId) return;
-
+    if (!clientToken || !selectedCaseId) return;
     const controller = new AbortController();
-    const loadCaseDetailsAndDocs = async () => {
+
+    const loadCase = async () => {
       try {
-        const token = localStorage.getItem("onboardflow_token");
-        const [caseRes, docs] = await Promise.all([
+        const headers = { Authorization: `Bearer ${clientToken}` };
+        const [response, documents] = await Promise.all([
           fetch(`${apiUrl}/api/onboarding/cases/${encodeURIComponent(selectedCaseId)}`, {
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            headers,
             signal: controller.signal,
           }),
           listCaseDocuments(selectedCaseId, controller.signal),
         ]);
-
-        if (!caseRes.ok) throw new Error("Could not load the checklist.");
-        const detail = (await caseRes.json()) as CaseDetailSummary;
+        if (!response.ok) throw new Error("Could not load the checklist.");
+        const detail = (await response.json()) as OnboardingCaseDetail;
         if (!controller.signal.aborted) {
-          setCaseData({ id: selectedCaseId, items: detail.items ?? [], documents: docs });
+          setLoadedCase({ id: selectedCaseId, items: detail.items, documents });
         }
       } catch {
         if (!controller.signal.aborted) {
-          setCaseError({
-            id: selectedCaseId,
-            message: "Could not load requested documents for this case.",
-          });
+          setCaseError({ id: selectedCaseId, message: "Could not load requested documents for this case." });
         }
       }
     };
 
-    void loadCaseDetailsAndDocs();
+    void loadCase();
     return () => controller.abort();
-  }, [apiUrl, selectedCaseId, caseAttempt]);
+  }, [apiUrl, clientToken, selectedCaseId, caseAttempt]);
 
-  const activeCase = caseData?.id === selectedCaseId ? caseData : null;
-  const activeCaseError = caseError?.id === selectedCaseId ? caseError.message : null;
+  const activeCase = loadedCase?.id === selectedCaseId ? loadedCase : null;
   const caseItems = activeCase?.items ?? [];
   const uploadedDocs = activeCase?.documents ?? [];
-  const caseLoading = !!selectedCaseId && !activeCase && !activeCaseError;
+  const activeCaseError = caseError?.id === selectedCaseId ? caseError.message : null;
+  const loading = !casesError && !activeCaseError && (!cases || (!!selectedCaseId && !activeCase));
 
   function selectCase(caseId: string) {
-    setCaseData(null);
+    setLoadedCase(null);
     setCaseError(null);
     setSelectedCaseId(caseId);
+    const url = new URL(window.location.href);
+    url.searchParams.set("caseId", caseId);
+    window.history.replaceState(null, "", url);
   }
 
   const docsByItemId = new Map(
@@ -145,12 +130,13 @@ export default function ClientDocumentsPage() {
                 Your Documents
               </h1>
               <p className="text-sm text-slate-600 mt-1">
-                Upload required documents for your active onboarding checklist.
+                View and submit documents requested for your onboarding case.
                 Allowed formats: {ALLOWED_FILE_TYPE_LABELS}.
               </p>
             </div>
-            {cases.length > 1 && (
+            {cases && cases.length > 1 && (
               <select
+                aria-label="Onboarding case"
                 value={selectedCaseId}
                 onChange={(e) => selectCase(e.target.value)}
                 className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
@@ -164,13 +150,16 @@ export default function ClientDocumentsPage() {
             )}
           </div>
 
-          {(loading || caseLoading) && (
+          {loading && (
             <p className="text-sm text-slate-500">Loading checklist items...</p>
           )}
 
-          {error && (
+          {casesError && (
             <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">
-              {error}
+              <span role="alert">{casesError}</span>{" "}
+              <button type="button" className="font-semibold underline" onClick={() => window.location.reload()}>
+                Retry
+              </button>
             </div>
           )}
 
@@ -190,9 +179,9 @@ export default function ClientDocumentsPage() {
             </div>
           )}
 
-          {!loading && !caseLoading && !error && !activeCaseError && caseItems.length === 0 && (
+          {!loading && !casesError && !activeCaseError && caseItems.length === 0 && (
             <div className="rounded-2xl bg-[#0d272d] text-slate-200 p-6 text-sm">
-              No checklist items found for your onboarding case yet.
+              {selectedCaseId ? "No documents have been requested for this case." : "You have no onboarding cases."}
             </div>
           )}
 
@@ -216,9 +205,9 @@ export default function ClientDocumentsPage() {
               return (
                 <div
                   key={item.id}
-                  className="rounded-2xl bg-[#0d272d] border border-[#18434d] p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                  className="rounded-2xl bg-[#0d272d] border border-[#18434d] p-4 sm:p-5 text-white grid grid-cols-[auto_1fr] items-start justify-items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center"
                 >
-                  <div className="space-y-1.5">
+                  <div className="col-span-2 space-y-1.5 sm:col-span-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-sm sm:text-base">
                         {item.documentName}
@@ -237,6 +226,9 @@ export default function ClientDocumentsPage() {
                         </span>
                       )}
                     </div>
+                    {item.dueDateDisplay && (
+                      <p className="text-xs text-slate-300">Due {item.dueDateDisplay}</p>
+                    )}
                     {doc ? (
                       <p
                         className={`text-xs ${
@@ -284,10 +276,8 @@ export default function ClientDocumentsPage() {
                     <span className="text-xs font-semibold text-emerald-300 px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-700/50 self-start sm:self-center shrink-0">
                       {item.status === "Approved"
                         ? "Approved"
-                        : item.status === "In review"
+                        : normalizedStatus === "in review" || normalizedStatus === "inreview"
                         ? "In review"
-                        : isNeedsCorrection
-                        ? "Needs correction"
                         : "Submitted"}
                     </span>
                   ) : (
@@ -301,6 +291,15 @@ export default function ClientDocumentsPage() {
                     >
                       Upload document
                     </Link>
+                  )}
+                  {doc && (
+                    <DocumentDownloadButton
+                      key={doc.documentId}
+                      caseId={selectedCaseId}
+                      documentId={doc.documentId}
+                      fileName={doc.fileName}
+                      version={doc.currentVersionNumber}
+                    />
                   )}
                 </div>
               );
