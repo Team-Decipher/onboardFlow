@@ -87,6 +87,24 @@ export default function OnboardingCasesPage() {
     setPage(1);
   };
 
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      activeTab !== "all" ||
+      statusFilter !== "All" ||
+      ownerFilter !== "Anyone" ||
+      typeFilter !== "All"
+  );
+
+  const handleClearFilters = () => {
+    setLoading(true);
+    setSearch("");
+    setActiveTab("all");
+    setStatusFilter("All");
+    setOwnerFilter("Anyone");
+    setTypeFilter("All");
+    setPage(1);
+  };
+
   const handlePageChange = (newPage: number) => {
     if (newPage >= 1 && newPage <= totalPages) {
       setLoading(true);
@@ -248,6 +266,16 @@ export default function OnboardingCasesPage() {
                 </svg>
               </div>
             </div>
+
+            {/* Clear filters button */}
+            <button
+              type="button"
+              disabled={!hasActiveFilters}
+              onClick={handleClearFilters}
+              className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed text-xs font-semibold rounded-xl border border-slate-300 shadow-2xs transition whitespace-nowrap cursor-pointer"
+            >
+              Clear filters
+            </button>
           </div>
 
           {/* Table Container */}
@@ -289,7 +317,16 @@ export default function OnboardingCasesPage() {
                   ) : cases.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-12 text-center text-xs text-slate-400">
-                        No onboarding cases found matching your criteria.
+                        <div>No onboarding cases found matching your criteria.</div>
+                        {hasActiveFilters && (
+                          <button
+                            type="button"
+                            onClick={handleClearFilters}
+                            className="mt-3 inline-flex items-center px-3.5 py-1.5 rounded-lg bg-[#0b7c74] hover:bg-[#096b64] text-white text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            Clear filters
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ) : (
