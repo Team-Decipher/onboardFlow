@@ -3,8 +3,8 @@
 import { Suspense, useEffect, useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { INITIAL_ORGANISATIONS } from "../page";
 import {
+  INITIAL_ORGANISATIONS,
   readOrganisationOverrides,
   saveOrganisationOverride,
 } from "@/features/organisations/data";

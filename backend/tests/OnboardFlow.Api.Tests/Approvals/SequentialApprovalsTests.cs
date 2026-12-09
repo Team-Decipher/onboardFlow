@@ -797,4 +797,217 @@ public class SequentialApprovalsTests
         var rejectRoutes = rejectMethod.GetCustomAttributes<HttpPostAttribute>().Select(a => a.Template).ToArray();
         Assert.Contains("api/approvals/{approvalStepId:guid}/reject", rejectRoutes);
     }
+
+    [Fact]
+    public async Task Scenario8_TemplateEditedMidReview_PinnedSnapshotPreservesNextStepsAndQueueHints()
+    {
+        await using var appDb = CreateAppDb();
+        await using var docsDb = CreateDocumentsDb();
+        var clock = new MutableTimeProvider(FixedNowUtc);
+
+        var (clientUser, reviewer1, reviewer2, reviewer3, caseEntity, primaryItem, _) =
+            await SeedThreeStepScenarioAsync(appDb);
+
+        var docService = CreateDocumentService(appDb, docsDb, clientUser, clock);
+        var v1Upload = await UploadVersionAsync(docService, caseEntity.Id, primaryItem.Id, "agreement-v1.pdf", "v1-bytes");
+        var step1Id = v1Upload.ApprovalStepId!.Value;
+
+        // Verify snapshot run, 3 pinned snapshot steps, and only 1 runtime ApprovalStep were persisted at routing time.
+        var run = await appDb.ApprovalWorkflowRuns
+            .Include(r => r.SnapshotSteps)
+            .Include(r => r.Steps)
+            .SingleAsync();
+        Assert.Equal(3, run.TotalSteps);
+        Assert.Equal(3, run.SnapshotSteps.Count);
+        Assert.Single(run.Steps);
+
+        var step1Entity = await appDb.ApprovalSteps.SingleAsync(s => s.Id == step1Id);
+        Assert.Equal(run.Id, step1Entity.ApprovalWorkflowRunId);
+
+        // Admin edits the live template mid-review: removes Steps 2 & 3 and renames Step 1.
+        var liveTemplateSteps = await appDb.ChecklistItemApprovalSteps
+            .Where(s => s.ChecklistItemId == primaryItem.ChecklistItemId)
+            .OrderBy(s => s.SequenceOrder)
+            .ToListAsync();
+        appDb.ChecklistItemApprovalSteps.RemoveRange(liveTemplateSteps.Skip(1));
+        liveTemplateSteps[0].StepName = "Single quick check";
+        await appDb.SaveChangesAsync();
+
+        // Reviewer 1's queue and task detail must still reflect the pinned 3-step snapshot, not the edited live template.
+        var r1Controller = CreateApprovalsController(appDb, docsDb, reviewer1, clock);
+        var r1QueueResult = await r1Controller.GetMyQueue();
+        var r1Queue = Assert.IsType<ReviewerQueueResponseDto>(Assert.IsType<OkObjectResult>(r1QueueResult.Result).Value);
+        var r1Item = Assert.Single(r1Queue.Items);
+        Assert.Equal(1, r1Item.SequenceOrder);
+        Assert.Equal(3, r1Item.TotalSteps);
+        Assert.Equal("Legal review", r1Item.StepName);
+
+        var r1Detail = Assert.IsType<ReviewTaskDetailDto>(
+            Assert.IsType<OkObjectResult>((await r1Controller.GetMyQueueItem(step1Id)).Result).Value);
+        Assert.Equal(1, r1Detail.StepNumber);
+        Assert.Equal(3, r1Detail.TotalSteps);
+        Assert.Equal("Legal review", r1Detail.StepName);
+        Assert.Equal("Finance review", r1Detail.NextStepName);
+
+        // Approving Step 1 must NOT finalize; it must promote to pinned Step 2 (Finance review).
+        clock.CurrentUtcNow = FixedNowUtc.AddHours(1);
+        var r1Approve = await CreateApprovalStepsController(appDb, reviewer1, clock).ApproveStep(step1Id);
+        var r1Dto = Assert.IsType<ApproveStepResponseDto>(Assert.IsType<OkObjectResult>(r1Approve.Result).Value);
+        Assert.False(r1Dto.IsFinalApproval);
+        Assert.Equal(OnboardingItemStatuses.InReview, r1Dto.ItemStatus);
+        Assert.NotNull(r1Dto.NextStep);
+        Assert.Equal(2, r1Dto.NextStep!.StepNumber);
+        Assert.Equal(3, r1Dto.NextStep.TotalSteps);
+        Assert.Equal("Finance review", r1Dto.NextStep.StepName);
+        Assert.Equal(reviewer2.Id, r1Dto.NextStep.ReviewerId);
+
+        // Reviewer 2's queue and task detail reflect Step 2 of 3 with next step "Final approval".
+        var r2Controller = CreateApprovalsController(appDb, docsDb, reviewer2, clock);
+        var r2QueueResult = await r2Controller.GetMyQueue();
+        var r2Queue = Assert.IsType<ReviewerQueueResponseDto>(Assert.IsType<OkObjectResult>(r2QueueResult.Result).Value);
+        var r2Item = Assert.Single(r2Queue.Items);
+        Assert.Equal(2, r2Item.SequenceOrder);
+        Assert.Equal(3, r2Item.TotalSteps);
+        Assert.Equal("Finance review", r2Item.StepName);
+
+        var r2Detail = Assert.IsType<ReviewTaskDetailDto>(
+            Assert.IsType<OkObjectResult>((await r2Controller.GetMyQueueItem(r1Dto.NextStep.ApprovalStepId)).Result).Value);
+        Assert.Equal(2, r2Detail.StepNumber);
+        Assert.Equal(3, r2Detail.TotalSteps);
+        Assert.Equal("Finance review", r2Detail.StepName);
+        Assert.Equal("Final approval", r2Detail.NextStepName);
+
+        // Approving Step 2 promotes to pinned Step 3; approving Step 3 finalizes the document.
+        clock.CurrentUtcNow = FixedNowUtc.AddHours(2);
+        var r2Approve = await CreateApprovalStepsController(appDb, reviewer2, clock).ApproveStep(r1Dto.NextStep.ApprovalStepId);
+        var r2Dto = Assert.IsType<ApproveStepResponseDto>(Assert.IsType<OkObjectResult>(r2Approve.Result).Value);
+        Assert.False(r2Dto.IsFinalApproval);
+        Assert.NotNull(r2Dto.NextStep);
+        Assert.Equal(3, r2Dto.NextStep!.StepNumber);
+        Assert.Equal("Final approval", r2Dto.NextStep.StepName);
+        Assert.Equal(reviewer3.Id, r2Dto.NextStep.ReviewerId);
+
+        clock.CurrentUtcNow = FixedNowUtc.AddHours(3);
+        var r3Approve = await CreateApprovalStepsController(appDb, reviewer3, clock).ApproveStep(r2Dto.NextStep.ApprovalStepId);
+        var r3Dto = Assert.IsType<ApproveStepResponseDto>(Assert.IsType<OkObjectResult>(r3Approve.Result).Value);
+        Assert.True(r3Dto.IsFinalApproval);
+        Assert.Equal(OnboardingItemStatuses.Approved, r3Dto.ItemStatus);
+    }
+
+    [Fact]
+    public async Task Scenario9_RetryRoutingAfterStep1Approved_ReturnsExistingStep2WithoutDuplicateStep1()
+    {
+        await using var appDb = CreateAppDb();
+        await using var docsDb = CreateDocumentsDb();
+        var clock = new MutableTimeProvider(FixedNowUtc);
+
+        var (clientUser, reviewer1, reviewer2, reviewer3, caseEntity, primaryItem, _) =
+            await SeedThreeStepScenarioAsync(appDb);
+
+        var docService = CreateDocumentService(appDb, docsDb, clientUser, clock);
+        var upload = await UploadVersionAsync(docService, caseEntity.Id, primaryItem.Id, "agreement-v1.pdf", "v1-bytes");
+        var version = await docsDb.DocumentVersions.SingleAsync(v => v.DocumentId == upload.DocumentId);
+        var step1Id = upload.ApprovalStepId!.Value;
+
+        // Approve Step 1 -> Step 2 is now Pending.
+        var r1Approve = await CreateApprovalStepsController(appDb, reviewer1, clock).ApproveStep(step1Id);
+        var step2Id = Assert.IsType<ApproveStepResponseDto>(Assert.IsType<OkObjectResult>(r1Approve.Result).Value).NextStep!.ApprovalStepId;
+
+        // Retry routing on the exact same document version after promotion.
+        var routingService = new ApprovalRoutingService(appDb, new DocumentReader(docsDb), clock);
+        var retry = await routingService.RouteDocumentToReviewerAsync(
+            new RouteDocumentCommand(
+                CaseId: caseEntity.Id,
+                ChecklistItemId: primaryItem.Id,
+                DocumentId: upload.DocumentId,
+                DocumentVersionId: version.Id,
+                DocumentVersionNumber: 1,
+                ActorId: clientUser.Id,
+                ActorName: clientUser.FullName,
+                ActorRole: AppRoles.Client));
+
+        Assert.True(retry.Routed);
+        Assert.True(retry.AlreadyRouted);
+        Assert.NotNull(retry.ApprovalStep);
+        Assert.Equal(step2Id, retry.ApprovalStep!.Id);
+        Assert.Equal(2, retry.ApprovalStep.SequenceOrder);
+        Assert.Equal(reviewer2.Id, retry.ApprovalStep.ReviewerId);
+        Assert.Equal(2, await appDb.ApprovalSteps.CountAsync()); // Step 1 (Approved) + Step 2 (Pending); no duplicate Step 1!
+        Assert.Equal(1, await appDb.ApprovalWorkflowRuns.CountAsync());
+
+        // Complete Steps 2 and 3, then retry routing on the same completed version.
+        var step3Id = Assert.IsType<ApproveStepResponseDto>(
+            Assert.IsType<OkObjectResult>((await CreateApprovalStepsController(appDb, reviewer2, clock).ApproveStep(step2Id)).Result).Value).NextStep!.ApprovalStepId;
+        await CreateApprovalStepsController(appDb, reviewer3, clock).ApproveStep(step3Id);
+
+        var retryAfterComplete = await routingService.RouteDocumentToReviewerAsync(
+            new RouteDocumentCommand(
+                CaseId: caseEntity.Id,
+                ChecklistItemId: primaryItem.Id,
+                DocumentId: upload.DocumentId,
+                DocumentVersionId: version.Id,
+                DocumentVersionNumber: 1,
+                ActorId: clientUser.Id,
+                ActorName: clientUser.FullName,
+                ActorRole: AppRoles.Client));
+
+        Assert.True(retryAfterComplete.Routed);
+        Assert.True(retryAfterComplete.AlreadyRouted);
+        Assert.NotNull(retryAfterComplete.ApprovalStep);
+        Assert.Equal(step3Id, retryAfterComplete.ApprovalStep!.Id);
+        Assert.Equal(3, await appDb.ApprovalSteps.CountAsync()); // No reopened Step 1!
+        Assert.Equal(OnboardingItemStatuses.Approved, (await appDb.OnboardingCaseItems.SingleAsync(i => i.Id == primaryItem.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Scenario10_ConcurrentFirstRouting_CreatesSingleRunAndSingleStep1()
+    {
+        var dbName = $"concurrent-route-{Guid.NewGuid()}";
+        Guid caseId;
+        Guid caseChecklistItemId;
+        Guid clientUserId;
+        string clientName;
+        var docId = Guid.NewGuid();
+        var docVersionId = Guid.NewGuid();
+
+        await using (var seedDb = CreateAppDb(dbName))
+        {
+            var (clientUser, _, _, _, caseEntity, primaryItem, _) = await SeedThreeStepScenarioAsync(seedDb);
+            caseId = caseEntity.Id;
+            caseChecklistItemId = primaryItem.Id;
+            clientUserId = clientUser.Id;
+            clientName = clientUser.FullName;
+        }
+
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<RouteDocumentResult> AttemptRouteAsync()
+        {
+            await using var db = CreateAppDb(dbName);
+            var service = new ApprovalRoutingService(db, timeProvider: new MutableTimeProvider(FixedNowUtc));
+            await barrier.Task;
+            return await service.RouteDocumentToReviewerAsync(new RouteDocumentCommand(
+                CaseId: caseId,
+                ChecklistItemId: caseChecklistItemId,
+                DocumentId: docId,
+                DocumentVersionId: docVersionId,
+                DocumentVersionNumber: 1,
+                ActorId: clientUserId,
+                ActorName: clientName,
+                ActorRole: AppRoles.Client));
+        }
+
+        var t1 = AttemptRouteAsync();
+        var t2 = AttemptRouteAsync();
+        barrier.SetResult();
+
+        var results = await Task.WhenAll(t1, t2);
+        Assert.All(results, r => Assert.True(r.Routed));
+        Assert.Equal(1, results.Count(r => !r.AlreadyRouted));
+        Assert.Equal(1, results.Count(r => r.AlreadyRouted));
+        Assert.Equal(results[0].ApprovalStep!.Id, results[1].ApprovalStep!.Id);
+
+        await using var verifyDb = CreateAppDb(dbName);
+        Assert.Equal(1, await verifyDb.ApprovalWorkflowRuns.CountAsync());
+        Assert.Equal(1, await verifyDb.ApprovalSteps.CountAsync());
+    }
 }

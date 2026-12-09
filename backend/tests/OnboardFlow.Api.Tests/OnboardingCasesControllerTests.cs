@@ -277,6 +277,55 @@ public class OnboardingCasesControllerTests
     }
 
     [Fact]
+    public async Task Client_CanOnlyReadCasesForItsOwnOrganisation()
+    {
+        var (db, managerController) = CreateControllerWithDb();
+        var (organisation, type, owner, _) = await SeedBasicEntitiesAsync(db);
+        var createResult = await managerController.CreateCase(new CreateOnboardingCaseRequest
+        {
+            ClientOrganisationId = organisation.Id,
+            ClientTypeId = type.Id,
+            OwnerUserId = owner.Id,
+            TargetCompletionDate = DateTime.UtcNow.AddDays(20),
+            Status = "In review"
+        });
+        var createdDto = Assert.IsType<OnboardingCaseDetailDto>(
+            Assert.IsType<CreatedAtActionResult>(createResult.Result).Value);
+
+        var clientController = new OnboardingCasesController(new OnboardingCaseService(db));
+        SetClientPrincipal(clientController, organisation.Id);
+        var ownCaseResult = await clientController.GetCaseById(createdDto.Id);
+        Assert.IsType<OkObjectResult>(ownCaseResult.Result);
+
+        SetClientPrincipal(clientController, Guid.NewGuid());
+        var otherOrganisationCaseResult = await clientController.GetCaseById(createdDto.Id);
+        Assert.IsType<NotFoundObjectResult>(otherOrganisationCaseResult.Result);
+
+        var casesResult = await clientController.GetCases(null, null, null, null, 1, 10);
+        var cases = Assert.IsType<OnboardingCaseListResponse>(
+            Assert.IsType<OkObjectResult>(casesResult.Result).Value);
+        Assert.Empty(cases.Items);
+        Assert.Equal(0, cases.TotalCount);
+    }
+
+    private static void SetClientPrincipal(OnboardingCasesController controller, Guid organisationId)
+    {
+        var identity = new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.Role, AppRoles.Client),
+            new Claim("clientOrganisationId", organisationId.ToString())
+        }, "TestAuth");
+
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(identity)
+            }
+        };
+    }
+
+    [Fact]
     public async Task GetCaseById_WhenNotFound_Returns404()
     {
         // Arrange

@@ -59,7 +59,7 @@ function UploadPageContent() {
 
 export default function ClientDocumentUploadPage() {
   return (
-    <RoleGuard allowedRoles={["Client"]}>
+    <RoleGuard allowedRoles={["Client"]} loginPath="/client/login">
       <WorkspaceLayout breadcrumb="Upload document">
         <div className="max-w-3xl mx-auto">
           <Suspense

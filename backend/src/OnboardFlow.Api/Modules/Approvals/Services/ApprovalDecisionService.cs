@@ -102,48 +102,40 @@ public sealed class ApprovalDecisionService : IApprovalDecisionService
                 ? reviewerName.Trim()
                 : reviewerEmail ?? "Assigned reviewer";
 
-        step.Status = ApprovalStepStatus.Rejected;
-        step.DecisionComment = trimmedComment;
-        step.ReviewedAtUtc = nowUtc;
-        step.UpdatedAtUtc = nowUtc;
-        step.RowVersion = Guid.NewGuid();
-
-        _context.ApprovalActions.Add(new ApprovalAction
-        {
-            Id = Guid.NewGuid(),
-            ApprovalStepId = step.Id,
-            DocumentVersionId = step.DocumentVersionId,
-            DecidedByUserId = reviewerUserId,
-            Decision = ApprovalActionDecision.Rejected,
-            Comment = trimmedComment,
-            DecidedAtUtc = nowUtc
-        });
-
-        if (step.CaseChecklistItem is not null)
-        {
-            step.CaseChecklistItem.Status = OnboardingItemStatuses.Rejected;
-            step.CaseChecklistItem.UpdatedAtUtc = nowUtc;
-        }
-
         var itemName = step.CaseChecklistItem?.DocumentName ?? "Document";
         var caseCode = step.OnboardingCase?.ReferenceCode ?? step.OnboardingCaseId.ToString();
         var documentRef = step.DocumentId ?? step.Id;
 
-        _context.AuditLogs.Add(new AuditEntry
-        {
-            Action = "DocumentRejected",
-            ActorId = reviewerUserId.ToString(),
-            ActorName = resolvedReviewerName,
-            ActorEmail = reviewerEmail ?? step.Reviewer?.Email,
-            ActorRole = string.IsNullOrWhiteSpace(reviewerRole) ? AppRoles.Reviewer : reviewerRole,
-            RelatedCaseId = step.OnboardingCaseId,
-            TargetEntity = nameof(ApprovalStep),
-            TargetId = documentRef.ToString(),
-            Details = $"Document '{itemName}' (Case {caseCode}) was rejected by {resolvedReviewerName}. Comment: {trimmedComment}",
-            TimestampUtc = nowUtc
-        });
+        var persisted = await PersistDecisionAsync(
+            step,
+            OnboardingItemStatuses.Rejected,
+            trimmedComment,
+            reviewerUserId,
+            new AuditEntry
+            {
+                Action = "DocumentRejected",
+                ActorId = reviewerUserId.ToString(),
+                ActorName = resolvedReviewerName,
+                ActorEmail = reviewerEmail ?? step.Reviewer?.Email,
+                ActorRole = string.IsNullOrWhiteSpace(reviewerRole) ? AppRoles.Reviewer : reviewerRole,
+                RelatedCaseId = step.OnboardingCaseId,
+                TargetEntity = nameof(ApprovalStep),
+                TargetId = documentRef.ToString(),
+                Details = $"Document '{itemName}' (Case {caseCode}) was rejected by {resolvedReviewerName}. Comment: {trimmedComment}",
+                TimestampUtc = nowUtc
+            },
+            nowUtc,
+            ct,
+            requireChecklistItem: false);
 
-        await _context.SaveChangesAsync(ct);
+        if (!persisted)
+        {
+            return new RejectDocumentResult
+            {
+                Outcome = ApprovalDecisionOutcome.Conflict,
+                Message = "This review step is no longer pending or was reassigned to another reviewer."
+            };
+        }
 
         return new RejectDocumentResult
         {
@@ -154,8 +146,8 @@ public sealed class ApprovalDecisionService : IApprovalDecisionService
                 DocumentId = step.DocumentId,
                 CaseId = step.OnboardingCaseId,
                 ChecklistItemId = step.CaseChecklistItemId,
-                StepStatus = step.Status.ToString(),
-                ChecklistItemStatus = step.CaseChecklistItem?.Status ?? OnboardingItemStatuses.Rejected,
+                StepStatus = ApprovalStepStatus.Rejected.ToString(),
+                ChecklistItemStatus = OnboardingItemStatuses.Rejected,
                 RejectionComment = trimmedComment,
                 RejectedById = reviewerUserId,
                 RejectedByName = resolvedReviewerName,
@@ -425,6 +417,7 @@ public sealed class ApprovalDecisionService : IApprovalDecisionService
         var affectedRows = await _context.ApprovalSteps
             .Where(s => s.Id == step.Id
                 && s.Status == ApprovalStepStatus.Pending
+                && s.ReviewerId == reviewerUserId
                 && s.RowVersion == expectedRowVersion)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(s => s.Status, ApprovalStepStatus.Rejected)
@@ -609,7 +602,8 @@ public sealed class ApprovalDecisionService : IApprovalDecisionService
         Guid reviewerUserId,
         AuditEntry auditEntry,
         DateTime nowUtc,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool requireChecklistItem = true)
     {
         var actionEntry = new ApprovalAction
         {
@@ -622,17 +616,24 @@ public sealed class ApprovalDecisionService : IApprovalDecisionService
             DecidedAtUtc = nowUtc
         };
 
+        var expectedRowVersion = step.RowVersion;
+        var newRowVersion = Guid.NewGuid();
+
         if (_context.Database.IsRelational())
         {
             await using var transaction = await _context.Database.BeginTransactionAsync(ct);
             var updatedStepCount = await _context.ApprovalSteps
-                .Where(s => s.Id == step.Id && s.Status == ApprovalStepStatus.Pending)
+                .Where(s => s.Id == step.Id
+                    && s.Status == ApprovalStepStatus.Pending
+                    && s.ReviewerId == reviewerUserId
+                    && s.RowVersion == expectedRowVersion)
                 .ExecuteUpdateAsync(
                     setters => setters
                         .SetProperty(s => s.Status, ApprovalStepStatus.Rejected)
                         .SetProperty(s => s.DecisionComment, comment)
                         .SetProperty(s => s.ReviewedAtUtc, nowUtc)
-                        .SetProperty(s => s.UpdatedAtUtc, nowUtc),
+                        .SetProperty(s => s.UpdatedAtUtc, nowUtc)
+                        .SetProperty(s => s.RowVersion, newRowVersion),
                     ct);
 
             if (updatedStepCount != 1)
@@ -649,7 +650,7 @@ public sealed class ApprovalDecisionService : IApprovalDecisionService
                         .SetProperty(i => i.UpdatedAtUtc, nowUtc),
                     ct);
 
-            if (updatedItemCount != 1)
+            if (requireChecklistItem && updatedItemCount != 1)
             {
                 await transaction.RollbackAsync(ct);
                 return false;
@@ -662,24 +663,42 @@ public sealed class ApprovalDecisionService : IApprovalDecisionService
             return true;
         }
 
-        var trackedStep = await _context.ApprovalSteps
-            .Include(s => s.CaseChecklistItem)
-            .FirstOrDefaultAsync(s => s.Id == step.Id && s.Status == ApprovalStepStatus.Pending, ct);
-        if (trackedStep?.CaseChecklistItem is null)
+        var stepLock = ApprovalStepLocks.GetLock(step.Id);
+        await stepLock.WaitAsync(ct);
+        try
         {
-            return false;
-        }
+            var trackedStep = await _context.ApprovalSteps
+                .Include(s => s.CaseChecklistItem)
+                .FirstOrDefaultAsync(
+                    s => s.Id == step.Id
+                        && s.Status == ApprovalStepStatus.Pending
+                        && s.ReviewerId == reviewerUserId
+                        && s.RowVersion == expectedRowVersion,
+                    ct);
+            if (trackedStep is null || (requireChecklistItem && trackedStep.CaseChecklistItem is null))
+            {
+                return false;
+            }
 
-        trackedStep.Status = ApprovalStepStatus.Rejected;
-        trackedStep.DecisionComment = comment;
-        trackedStep.ReviewedAtUtc = nowUtc;
-        trackedStep.UpdatedAtUtc = nowUtc;
-        trackedStep.CaseChecklistItem.Status = checklistItemStatus;
-        trackedStep.CaseChecklistItem.UpdatedAtUtc = nowUtc;
-        _context.ApprovalActions.Add(actionEntry);
-        _context.AuditLogs.Add(auditEntry);
-        await _context.SaveChangesAsync(ct);
-        return true;
+            trackedStep.Status = ApprovalStepStatus.Rejected;
+            trackedStep.DecisionComment = comment;
+            trackedStep.ReviewedAtUtc = nowUtc;
+            trackedStep.UpdatedAtUtc = nowUtc;
+            trackedStep.RowVersion = newRowVersion;
+            if (trackedStep.CaseChecklistItem is not null)
+            {
+                trackedStep.CaseChecklistItem.Status = checklistItemStatus;
+                trackedStep.CaseChecklistItem.UpdatedAtUtc = nowUtc;
+            }
+            _context.ApprovalActions.Add(actionEntry);
+            _context.AuditLogs.Add(auditEntry);
+            await _context.SaveChangesAsync(ct);
+            return true;
+        }
+        finally
+        {
+            stepLock.Release();
+        }
     }
 
     private async Task<ApprovalStep?> ResolveStepAsync(

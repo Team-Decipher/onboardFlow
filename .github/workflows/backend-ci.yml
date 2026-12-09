@@ -2,33 +2,51 @@ name: Backend CI (.NET Core API)
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, dev ]
     paths:
-      - 'src/server/**'
+      - 'backend/**'
       - '.github/workflows/backend-ci.yml'
   pull_request:
-    branches: [ main ]
+    branches: [ main, dev ]
     paths:
-      - 'src/server/**'
+      - 'backend/**'
+      - '.github/workflows/backend-ci.yml'
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: onboardflow
+          POSTGRES_PASSWORD: onboardflow_ci_password
+          POSTGRES_DB: onboardflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
     - name: Checkout Repository
       uses: actions/checkout@v4
 
-    - name: Setup .NET 8.0 SDK
+    - name: Setup .NET 10.0 SDK
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '8.0.x'
+        dotnet-version: '10.0.x'
 
     - name: Restore Dependencies
-      run: dotnet restore src/server/OnboardFlow.sln
+      run: dotnet restore backend/OnboardFlow.slnx
 
     - name: Build Solution
-      run: dotnet build src/server/OnboardFlow.sln --no-restore --configuration Release
+      run: dotnet build backend/OnboardFlow.slnx --no-restore --configuration Release
 
-    - name: Run xUnit Test Suite
-      run: dotnet test src/server/OnboardFlow.sln --no-build --configuration Release --verbosity normal --collect:"XPlat Code Coverage"
+    - name: Run xUnit Test Suite (InMemory + PostgreSQL)
+      env:
+        ConnectionStrings__Default: "Host=localhost;Port=5432;Database=onboardflow_test;Username=onboardflow;Password=onboardflow_ci_password"
+      run: dotnet test backend/OnboardFlow.slnx --no-build --configuration Release --verbosity normal --collect:"XPlat Code Coverage"

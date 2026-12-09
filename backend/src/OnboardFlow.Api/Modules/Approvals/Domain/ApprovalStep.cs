@@ -20,6 +20,9 @@ public class ApprovalStep
     public Guid OnboardingCaseId { get; set; }
     public OnboardingCase? OnboardingCase { get; set; }
 
+    public Guid? ApprovalWorkflowRunId { get; set; }
+    public ApprovalWorkflowRun? ApprovalWorkflowRun { get; set; }
+
     public Guid? DocumentId { get; set; }
     public Guid? DocumentVersionId { get; set; }
     public int DocumentVersionNumber { get; set; } = 1;

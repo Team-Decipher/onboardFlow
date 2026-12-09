@@ -18,7 +18,7 @@ public class CaseQueryService : ICaseQueryService
         _repository = repository;
     }
 
-    public async Task<IReadOnlyList<CaseSummaryDto>> SearchCasesAsync(string? search, string? stage, string? ownerId, string? status)
+    public async Task<IReadOnlyList<CaseSummaryDto>> SearchCasesAsync(string? search, string? stage, string? ownerId, string? status, string? clientType = null)
     {
         var cases = await _repository.GetCasesAsync();
 
@@ -34,7 +34,7 @@ public class CaseQueryService : ICaseQueryService
         }
 
         // 2. Owner filter: By OwnerUserId Guid or Owner FullName
-        if (!string.IsNullOrWhiteSpace(ownerId) && !string.Equals(ownerId, "all", StringComparison.OrdinalIgnoreCase) && !string.Equals(ownerId, "anyone", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(ownerId) && !string.Equals(ownerId, "all", StringComparison.OrdinalIgnoreCase) && !string.Equals(ownerId, "anyone", StringComparison.OrdinalIgnoreCase) && !string.Equals(ownerId, "all owners", StringComparison.OrdinalIgnoreCase))
         {
             if (Guid.TryParse(ownerId, out var parsedOwnerGuid))
             {
@@ -46,16 +46,33 @@ public class CaseQueryService : ICaseQueryService
             }
         }
 
+        // 3. Client type filter: By ClientTypeId Guid or ClientType Name
+        if (!string.IsNullOrWhiteSpace(clientType) &&
+            !string.Equals(clientType, "all", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(clientType, "all types", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(clientType, "all client types", StringComparison.OrdinalIgnoreCase))
+        {
+            var trimmedType = clientType.Trim();
+            if (Guid.TryParse(trimmedType, out var parsedTypeGuid))
+            {
+                query = query.Where(c => c.ClientTypeId == parsedTypeGuid);
+            }
+            else
+            {
+                query = query.Where(c => c.ClientType != null && string.Equals(c.ClientType.Name, trimmedType, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
         // Map domain cases to DTOs with computed Stage & normalized Status
         var dtoList = query.Select(MapToDto).ToList();
 
-        // 3. Stage filter
+        // 4. Stage filter
         if (!string.IsNullOrWhiteSpace(stage) && !string.Equals(stage, "all", StringComparison.OrdinalIgnoreCase) && !string.Equals(stage, "all stages", StringComparison.OrdinalIgnoreCase))
         {
             dtoList = dtoList.Where(c => string.Equals(c.Stage, stage.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
-        // 4. Status filter: "In progress" vs "Complete"
+        // 5. Status filter: "In progress" vs "Complete"
         if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "all", StringComparison.OrdinalIgnoreCase) && !string.Equals(status, "all statuses", StringComparison.OrdinalIgnoreCase))
         {
             var trimmedStatus = status.Trim();
@@ -81,6 +98,7 @@ public class CaseQueryService : ICaseQueryService
     public async Task<CaseFilterOptionsDto> GetFilterOptionsAsync()
     {
         var owners = await _repository.GetCaseOwnersAsync();
+        var clientTypes = await _repository.GetClientTypesAsync();
 
         return new CaseFilterOptionsDto
         {
@@ -95,6 +113,11 @@ public class CaseQueryService : ICaseQueryService
             {
                 Id = u.Id,
                 FullName = u.FullName
+            }).ToList(),
+            ClientTypes = clientTypes.Select(t => new CaseClientTypeOptionDto
+            {
+                Id = t.Id,
+                Name = t.Name
             }).ToList(),
             Statuses = new List<string>
             {
@@ -315,7 +338,9 @@ public class CaseQueryService : ICaseQueryService
             Stage = stage,
             Status = normalizedStatus,
             OwnerUserId = c.OwnerUserId,
-            ClientOrganisationId = c.ClientOrganisationId
+            ClientOrganisationId = c.ClientOrganisationId,
+            ClientTypeId = c.ClientTypeId,
+            ClientTypeName = c.ClientType?.Name ?? "Standard"
         };
 
         ApprovalRoutingService.PopulateSummaryWarnings(c, dto);

@@ -69,10 +69,11 @@ public sealed class ApprovalService : IApprovalService
         var expectedRowVersion = step!.RowVersion;
         var newRowVersion = Guid.NewGuid();
 
-        // Atomic conditional update ensures concurrent requests cannot both approve the same Pending step.
+        // Atomic conditional update ensures concurrent decisions or reviewer reassignments cannot both commit.
         var affectedRows = await _context.ApprovalSteps
             .Where(s => s.Id == command.ApprovalStepId
                 && s.Status == ApprovalStepStatus.Pending
+                && s.ReviewerId == command.ReviewerUserId
                 && s.RowVersion == expectedRowVersion)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(s => s.Status, ApprovalStepStatus.Approved)
@@ -213,10 +214,9 @@ public sealed class ApprovalService : IApprovalService
             DecidedAtUtc = utcNow
         });
 
-        var configuredSequence = await ApprovalSequenceResolver.ResolveConfiguredSequenceAsync(
+        var (resolvedStages, isFromPinnedRun) = await ApprovalSequenceResolver.ResolvePinnedOrConfiguredSequenceAsync(
             _context,
-            step.CaseChecklistItem,
-            step.OnboardingCase,
+            step,
             ct);
 
         var existingPendingSiblings = await _context.ApprovalSteps
@@ -228,7 +228,7 @@ public sealed class ApprovalService : IApprovalService
             .OrderBy(s => s.SequenceOrder)
             .ToListAsync(ct);
 
-        var nextConfigured = configuredSequence
+        var nextConfigured = resolvedStages
             .FirstOrDefault(s => s.SequenceOrder == step.SequenceOrder + 1);
 
         var itemName = step.CaseChecklistItem?.DocumentName ?? "Checklist document";
@@ -239,7 +239,7 @@ public sealed class ApprovalService : IApprovalService
         {
             var nextReviewer = nextConfigured.Reviewer
                 ?? await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == nextConfigured.ReviewerId, ct);
-            var totalSteps = Math.Max(configuredSequence.Count, Math.Max(step.TotalSteps, nextConfigured.SequenceOrder));
+            var totalSteps = Math.Max(resolvedStages.Count, Math.Max(step.TotalSteps, nextConfigured.SequenceOrder));
             var nextDueDate = nextConfigured.DueInDays > 0
                 ? utcNow.AddDays(nextConfigured.DueInDays)
                 : step.CaseChecklistItem?.DueDate;
@@ -249,6 +249,7 @@ public sealed class ApprovalService : IApprovalService
                 Id = Guid.NewGuid(),
                 CaseChecklistItemId = step.CaseChecklistItemId,
                 OnboardingCaseId = step.OnboardingCaseId,
+                ApprovalWorkflowRunId = step.ApprovalWorkflowRunId,
                 DocumentId = step.DocumentId,
                 DocumentVersionId = step.DocumentVersionId,
                 DocumentVersionNumber = step.DocumentVersionNumber,
@@ -397,7 +398,10 @@ public sealed class ApprovalService : IApprovalService
             step.OnboardingCase.UpdatedAtUtc = utcNow;
         }
 
-        var isSequentialFlow = configuredSequence.Count > 0 || step.TotalSteps > 1;
+        var isSequentialFlow = resolvedStages.Count > 1
+            || (isFromPinnedRun && resolvedStages.Count > 0 && !string.IsNullOrWhiteSpace(resolvedStages[0].StepName))
+            || (!isFromPinnedRun && resolvedStages.Count > 0)
+            || step.TotalSteps > 1;
         var finalAuditAction = isSequentialFlow ? "Document approved — final step" : "DocumentApproved";
 
         _context.AuditLogs.Add(new AuditEntry

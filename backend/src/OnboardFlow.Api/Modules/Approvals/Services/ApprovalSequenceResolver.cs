@@ -5,10 +5,19 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OnboardFlow.Api.Data;
+using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Checklists.Domain;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
+using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 
 namespace OnboardFlow.Api.Modules.Approvals.Services;
+
+internal sealed record ResolvedWorkflowStage(
+    int SequenceOrder,
+    string StepName,
+    Guid ReviewerId,
+    User? Reviewer,
+    int DueInDays);
 
 internal static class ApprovalSequenceResolver
 {
@@ -86,5 +95,72 @@ internal static class ApprovalSequenceResolver
             .Where(s => s.ChecklistItemId == templateItemId.Value)
             .OrderBy(s => s.SequenceOrder)
             .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Resolves the ordered workflow stages for an active runtime approval step.
+    /// Always prefers the pinned <see cref="ApprovalWorkflowRun"/> snapshot captured when review started,
+    /// falling back to the live template sequence only for legacy steps without a workflow run.
+    /// </summary>
+    public static async Task<(IReadOnlyList<ResolvedWorkflowStage> Stages, bool IsFromPinnedRun)> ResolvePinnedOrConfiguredSequenceAsync(
+        AppDbContext context,
+        ApprovalStep runtimeStep,
+        CancellationToken ct)
+    {
+        Guid? runId = runtimeStep.ApprovalWorkflowRunId;
+        if (!runId.HasValue)
+        {
+            runId = runtimeStep.DocumentVersionId.HasValue
+                ? await context.ApprovalWorkflowRuns
+                    .AsNoTracking()
+                    .Where(r => r.CaseChecklistItemId == runtimeStep.CaseChecklistItemId
+                        && r.DocumentVersionId == runtimeStep.DocumentVersionId.Value)
+                    .Select(r => (Guid?)r.Id)
+                    .FirstOrDefaultAsync(ct)
+                : await context.ApprovalWorkflowRuns
+                    .AsNoTracking()
+                    .Where(r => r.CaseChecklistItemId == runtimeStep.CaseChecklistItemId
+                        && r.DocumentVersionId == null
+                        && r.DocumentVersionNumber == runtimeStep.DocumentVersionNumber)
+                    .Select(r => (Guid?)r.Id)
+                    .FirstOrDefaultAsync(ct);
+        }
+
+        if (runId.HasValue)
+        {
+            var pinnedSteps = await context.ApprovalWorkflowRunSteps
+                .AsNoTracking()
+                .Include(rs => rs.Reviewer)
+                .Where(rs => rs.ApprovalWorkflowRunId == runId.Value)
+                .OrderBy(rs => rs.SequenceOrder)
+                .ToListAsync(ct);
+
+            if (pinnedSteps.Count > 0)
+            {
+                return (
+                    pinnedSteps.Select(rs => new ResolvedWorkflowStage(
+                        rs.SequenceOrder,
+                        rs.StepName,
+                        rs.ReviewerId,
+                        rs.Reviewer,
+                        rs.DueInDays)).ToList(),
+                    true);
+            }
+        }
+
+        var configured = await ResolveConfiguredSequenceAsync(
+            context,
+            runtimeStep.CaseChecklistItem,
+            runtimeStep.OnboardingCase,
+            ct);
+
+        return (
+            configured.Select(cs => new ResolvedWorkflowStage(
+                cs.SequenceOrder,
+                cs.StepName,
+                cs.ReviewerId,
+                cs.Reviewer,
+                cs.DueInDays)).ToList(),
+            false);
     }
 }

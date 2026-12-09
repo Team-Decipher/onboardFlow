@@ -141,10 +141,9 @@ public sealed class ReviewerQueueService : IReviewerQueueService
             .Select(s => new { s.Id, s.SequenceOrder, s.StepName })
             .ToListAsync(ct);
 
-        var configuredSequence = await ApprovalSequenceResolver.ResolveConfiguredSequenceAsync(
+        var (resolvedStages, _) = await ApprovalSequenceResolver.ResolvePinnedOrConfiguredSequenceAsync(
             _context,
-            step.CaseChecklistItem,
-            step.OnboardingCase,
+            step,
             ct);
 
         var positionIndex = siblingSteps.FindIndex(s => s.Id == step.Id);
@@ -154,18 +153,18 @@ public sealed class ReviewerQueueService : IReviewerQueueService
         var totalSteps = Math.Max(
             1,
             Math.Max(
-                configuredSequence.Count,
+                resolvedStages.Count,
                 Math.Max(step.TotalSteps, Math.Max(siblingSteps.Count, stepNumber))));
 
         var baseItem = MapQueueItem(step, todayUtc, metadataLookup, uploaderNames);
-        var configuredCurrent = configuredSequence.FirstOrDefault(s => s.SequenceOrder == stepNumber);
+        var configuredCurrent = resolvedStages.FirstOrDefault(s => s.SequenceOrder == stepNumber);
         var stepName = !string.IsNullOrWhiteSpace(step.StepName)
             ? step.StepName
             : !string.IsNullOrWhiteSpace(configuredCurrent?.StepName)
                 ? configuredCurrent.StepName
                 : baseItem.StageName;
 
-        var configuredNext = configuredSequence.FirstOrDefault(s => s.SequenceOrder == stepNumber + 1);
+        var configuredNext = resolvedStages.FirstOrDefault(s => s.SequenceOrder == stepNumber + 1);
         var siblingNext = siblingSteps.FirstOrDefault(s => s.SequenceOrder == stepNumber + 1 && !string.IsNullOrWhiteSpace(s.StepName));
         string? nextStepName = !string.IsNullOrWhiteSpace(configuredNext?.StepName)
             ? configuredNext.StepName

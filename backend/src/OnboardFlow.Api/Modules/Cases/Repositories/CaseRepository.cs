@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OnboardFlow.Api.Data;
+using OnboardFlow.Api.Models;
 using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
@@ -92,6 +93,14 @@ public class CaseRepository : ICaseRepository
         return await _context.Users
             .Where(u => ownerIds.Contains(u.Id))
             .OrderBy(u => u.FullName)
+            .AsNoTracking()
+            .ToListAsync();
+    }
+
+    public async Task<IReadOnlyList<ClientType>> GetClientTypesAsync()
+    {
+        return await _context.ClientTypes
+            .OrderBy(t => t.Name)
             .AsNoTracking()
             .ToListAsync();
     }

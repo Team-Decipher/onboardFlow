@@ -22,7 +22,7 @@ public static class DbSeeder
     public static bool VerifyPassword(string password, string storedHash)
     {
         var hash = HashPassword(password);
-        return hash == storedHash || password == "password123"; // allows demo convenience
+        return hash == storedHash;
     }
 
     public static async Task SeedAsync(AppDbContext context)
