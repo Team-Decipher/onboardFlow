@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
@@ -62,35 +62,74 @@ export function ApprovalWorkflowEditor({
   const [editingKey, setEditingKey] = useState<string | null>(null);
 
   const [loadingSelectors, setLoadingSelectors] = useState<boolean>(!isDirectItemRoute);
-  const [loadingWorkflow, setLoadingWorkflow] = useState<boolean>(isDirectItemRoute);
+  const [loadingWorkflow, setLoadingWorkflow] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [saving, setSaving] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
-  // Load checklist templates when opened from /approval-workflows without explicit params
-  useEffect(() => {
-    if (isDirectItemRoute) {
-      return;
+  const workflowReqIdRef = useRef(0);
+
+  const fetchWorkflowForItem = async (
+    checklistId: string,
+    itemId: string,
+    isEffectCancelled?: () => boolean
+  ) => {
+    const reqId = ++workflowReqIdRef.current;
+    try {
+      const res = await getChecklistItemApprovalWorkflow(checklistId, itemId);
+      if (isEffectCancelled?.() || reqId !== workflowReqIdRef.current) return;
+
+      if (res.ok && res.data) {
+        setDocumentName(res.data.documentName);
+        setChecklistName(res.data.checklistName);
+        setEligibleReviewers(res.data.eligibleReviewers);
+        setSteps(toEditableSteps(res.data.steps));
+        setLoadError(null);
+      } else {
+        setDocumentName("");
+        setChecklistName("");
+        setSteps([]);
+        setLoadError(
+          res.status === 404
+            ? "The selected checklist item could not be found."
+            : res.message || "Unable to load approval workflow details."
+        );
+      }
+    } catch {
+      if (!isEffectCancelled?.() && reqId === workflowReqIdRef.current) {
+        setLoadError("Unable to reach the server while loading the approval workflow.");
+      }
+    } finally {
+      if (!isEffectCancelled?.() && reqId === workflowReqIdRef.current) {
+        setLoadingWorkflow(false);
+      }
     }
+  };
 
+  // Initial load & back/forward cache re-entry (single coordinated async flow)
+  useEffect(() => {
     let ignore = false;
+    const isCancelled = () => ignore;
 
-    async function loadTemplates() {
+    async function init() {
       try {
+        if (isDirectItemRoute && initialChecklistId && initialItemId) {
+          await fetchWorkflowForItem(initialChecklistId, initialItemId, isCancelled);
+          return;
+        }
+
         const res = await getChecklistTemplates();
         if (ignore) return;
 
         if (!res.ok || !res.data) {
           setLoadError(res.message || "Unable to load checklist templates.");
-          setLoadingSelectors(false);
           return;
         }
 
         setTemplates(res.data);
         if (res.data.length === 0) {
-          setLoadingSelectors(false);
           return;
         }
 
@@ -100,15 +139,21 @@ export function ApprovalWorkflowEditor({
         const itemsRes = await getChecklistTemplateItems(firstTemplateId);
         if (ignore) return;
 
-        if (itemsRes.ok && itemsRes.data) {
-          setTemplateItems(itemsRes.data);
-          if (itemsRes.data.length > 0) {
-            setSelectedItemId(itemsRes.data[0].id);
-            setLoadingWorkflow(true);
-          }
-        } else {
+        if (!itemsRes.ok || !itemsRes.data) {
           setLoadError(itemsRes.message || "Unable to load checklist items.");
+          return;
         }
+
+        setTemplateItems(itemsRes.data);
+        if (itemsRes.data.length === 0) {
+          setSelectedItemId("");
+          return;
+        }
+
+        const firstItemId = itemsRes.data[0].id;
+        setSelectedItemId(firstItemId);
+        setLoadingSelectors(false);
+        await fetchWorkflowForItem(firstTemplateId, firstItemId, isCancelled);
       } catch {
         if (!ignore) {
           setLoadError("Unable to reach the server while loading checklist templates.");
@@ -116,63 +161,19 @@ export function ApprovalWorkflowEditor({
       } finally {
         if (!ignore) {
           setLoadingSelectors(false);
-        }
-      }
-    }
-
-    void loadTemplates();
-    return () => {
-      ignore = true;
-    };
-  }, [isDirectItemRoute]);
-
-  // Load workflow details whenever checklistId and itemId are selected
-  useEffect(() => {
-    if (!selectedChecklistId || !selectedItemId) {
-      return;
-    }
-
-    let ignore = false;
-
-    async function loadWorkflow() {
-      try {
-        const res = await getChecklistItemApprovalWorkflow(selectedChecklistId, selectedItemId);
-        if (ignore) return;
-
-        if (res.ok && res.data) {
-          setDocumentName(res.data.documentName);
-          setChecklistName(res.data.checklistName);
-          setEligibleReviewers(res.data.eligibleReviewers);
-          setSteps(toEditableSteps(res.data.steps));
-          setLoadError(null);
-        } else {
-          setDocumentName("");
-          setChecklistName("");
-          setSteps([]);
-          setLoadError(
-            res.status === 404
-              ? "The selected checklist item could not be found."
-              : res.message || "Unable to load approval workflow details."
-          );
-        }
-      } catch {
-        if (!ignore) {
-          setLoadError("Unable to reach the server while loading the approval workflow.");
-        }
-      } finally {
-        if (!ignore) {
           setLoadingWorkflow(false);
         }
       }
     }
 
-    void loadWorkflow();
+    void init();
     return () => {
       ignore = true;
     };
-  }, [selectedChecklistId, selectedItemId]);
+  }, [isDirectItemRoute, initialChecklistId, initialItemId]);
 
   const handleTemplateChange = async (newChecklistId: string) => {
+    workflowReqIdRef.current++;
     setSelectedChecklistId(newChecklistId);
     setSelectedItemId("");
     setTemplateItems([]);
@@ -183,22 +184,33 @@ export function ApprovalWorkflowEditor({
     setLoadError(null);
     setEditingKey(null);
 
-    if (!newChecklistId) return;
+    if (!newChecklistId) {
+      setLoadingSelectors(false);
+      setLoadingWorkflow(false);
+      return;
+    }
 
     setLoadingSelectors(true);
+    setLoadingWorkflow(true);
     try {
       const itemsRes = await getChecklistTemplateItems(newChecklistId);
       if (itemsRes.ok && itemsRes.data) {
         setTemplateItems(itemsRes.data);
         if (itemsRes.data.length > 0) {
-          setSelectedItemId(itemsRes.data[0].id);
-          setLoadingWorkflow(true);
+          const firstItemId = itemsRes.data[0].id;
+          setSelectedItemId(firstItemId);
+          setLoadingSelectors(false);
+          await fetchWorkflowForItem(newChecklistId, firstItemId);
+        } else {
+          setLoadingWorkflow(false);
         }
       } else {
         setLoadError(itemsRes.message || "Unable to load checklist items.");
+        setLoadingWorkflow(false);
       }
     } catch {
       setLoadError("Unable to reach the server while loading checklist items.");
+      setLoadingWorkflow(false);
     } finally {
       setLoadingSelectors(false);
     }
@@ -210,8 +222,12 @@ export function ApprovalWorkflowEditor({
     setSaveSuccess(null);
     setLoadError(null);
     setEditingKey(null);
-    if (newItemId) {
+    if (newItemId && selectedChecklistId) {
       setLoadingWorkflow(true);
+      void fetchWorkflowForItem(selectedChecklistId, newItemId);
+    } else {
+      workflowReqIdRef.current++;
+      setLoadingWorkflow(false);
     }
   };
 

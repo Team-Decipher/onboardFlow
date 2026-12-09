@@ -11,6 +11,7 @@ function ChecklistItemWorkflowContent() {
 
   return (
     <ApprovalWorkflowEditor
+      key={`${checklistId ?? ""}-${itemId ?? ""}`}
       initialChecklistId={checklistId}
       initialItemId={itemId}
     />
