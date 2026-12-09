@@ -22,9 +22,11 @@ public class AppDbContext : DbContext
     public DbSet<ClientType> ClientTypes => Set<ClientType>();
     public DbSet<ChecklistTemplate> ChecklistTemplates => Set<ChecklistTemplate>();
     public DbSet<ChecklistItem> ChecklistItems => Set<ChecklistItem>();
+    public DbSet<ChecklistItemApprovalStep> ChecklistItemApprovalSteps => Set<ChecklistItemApprovalStep>();
     public DbSet<OnboardingCase> OnboardingCases => Set<OnboardingCase>();
     public DbSet<OnboardingCaseItem> OnboardingCaseItems => Set<OnboardingCaseItem>();
     public DbSet<ApprovalStep> ApprovalSteps => Set<ApprovalStep>();
+    public DbSet<ApprovalAction> ApprovalActions => Set<ApprovalAction>();
     public DbSet<Organisation> Organisations => Set<Organisation>();
     public DbSet<LinkedCase> LinkedCases => Set<LinkedCase>();
 
@@ -117,6 +119,29 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => new { e.ChecklistTemplateId, e.OrderIndex });
         });
 
+        // ChecklistItemApprovalStep configuration (US-32)
+        modelBuilder.Entity<ChecklistItemApprovalStep>(entity =>
+        {
+            entity.ToTable("ChecklistItemApprovalSteps");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.SequenceOrder).IsRequired().HasDefaultValue(1);
+            entity.Property(e => e.StepName).IsRequired().HasMaxLength(150);
+            entity.Property(e => e.DueInDays).IsRequired().HasDefaultValue(2);
+
+            entity.HasOne(e => e.ChecklistItem)
+                  .WithMany(i => i.ApprovalSteps)
+                  .HasForeignKey(e => e.ChecklistItemId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.Reviewer)
+                  .WithMany()
+                  .HasForeignKey(e => e.ReviewerId)
+                  .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(e => new { e.ChecklistItemId, e.SequenceOrder }).IsUnique();
+            entity.HasIndex(e => e.ReviewerId);
+        });
+
         // OnboardingCase configuration
         modelBuilder.Entity<OnboardingCase>(entity =>
         {
@@ -158,12 +183,18 @@ public class AppDbContext : DbContext
                   .HasForeignKey(i => i.OnboardingCaseId)
                   .OnDelete(DeleteBehavior.Cascade);
 
+            entity.HasOne(i => i.ChecklistItem)
+                  .WithMany()
+                  .HasForeignKey(i => i.ChecklistItemId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
             entity.HasOne(i => i.AssignedReviewer)
                   .WithMany()
                   .HasForeignKey(i => i.AssignedReviewerId)
                   .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasIndex(i => i.OnboardingCaseId);
+            entity.HasIndex(i => i.ChecklistItemId);
         });
 
         // ApprovalStep configuration (US-26+)
@@ -172,12 +203,17 @@ public class AppDbContext : DbContext
             entity.ToTable("ApprovalSteps");
             entity.HasKey(s => s.Id);
             entity.Property(s => s.SequenceOrder).HasDefaultValue(1);
+            entity.Property(s => s.TotalSteps).HasDefaultValue(1);
+            entity.Property(s => s.StepName).IsRequired().HasMaxLength(150).HasDefaultValue(string.Empty);
             entity.Property(s => s.DocumentVersionNumber).HasDefaultValue(1);
             entity.Property(s => s.Status)
                   .HasConversion<string>()
                   .HasMaxLength(50)
                   .IsRequired();
             entity.Property(s => s.DecisionComment).HasMaxLength(2000);
+            entity.Property(s => s.RowVersion)
+                  .IsConcurrencyToken()
+                  .HasDefaultValueSql("gen_random_uuid()");
 
             entity.HasOne(s => s.CaseChecklistItem)
                   .WithMany()
@@ -205,6 +241,33 @@ public class AppDbContext : DbContext
             entity.HasIndex(s => new { s.CaseChecklistItemId, s.DocumentVersionId, s.SequenceOrder })
                   .IsUnique()
                   .HasFilter("\"Status\" = 'Pending' AND \"DocumentVersionId\" IS NOT NULL");
+        });
+
+        // ApprovalAction configuration (US-32)
+        modelBuilder.Entity<ApprovalAction>(entity =>
+        {
+            entity.ToTable("ApprovalActions");
+            entity.HasKey(a => a.Id);
+            entity.Property(a => a.Decision)
+                  .HasConversion<string>()
+                  .HasMaxLength(50)
+                  .IsRequired();
+            entity.Property(a => a.Comment).HasMaxLength(2000);
+
+            entity.HasOne(a => a.ApprovalStep)
+                  .WithMany(s => s.Actions)
+                  .HasForeignKey(a => a.ApprovalStepId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(a => a.DecidedByUser)
+                  .WithMany()
+                  .HasForeignKey(a => a.DecidedByUserId)
+                  .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(a => a.ApprovalStepId);
+            entity.HasIndex(a => a.DocumentVersionId);
+            entity.HasIndex(a => a.DecidedByUserId);
+            entity.HasIndex(a => a.DecidedAtUtc);
         });
 
         // Seed initial templates and client types matching Figma design

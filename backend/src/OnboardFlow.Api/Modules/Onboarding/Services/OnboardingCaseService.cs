@@ -321,6 +321,7 @@ public class OnboardingCaseService : IOnboardingCaseService
                     {
                         Id = Guid.NewGuid(),
                         OnboardingCaseId = onboardingCase.Id,
+                        ChecklistItemId = tplItem.Id,
                         DocumentName = tplItem.DocumentName,
                         IsRequired = tplItem.IsRequired,
                         OrderIndex = tplItem.OrderIndex,

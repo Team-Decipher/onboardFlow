@@ -35,6 +35,9 @@ public class ChecklistItemService : IChecklistItemService
             .Include(t => t.ClientTypes)
             .Include(t => t.Items)
                 .ThenInclude(i => i.AssignedReviewer)
+            .Include(t => t.Items)
+                .ThenInclude(i => i.ApprovalSteps)
+                    .ThenInclude(s => s.Reviewer)
             .FirstOrDefaultAsync(t => t.Id == templateId);
 
         if (template == null)
@@ -252,6 +255,8 @@ public class ChecklistItemService : IChecklistItemService
 
         var item = await _context.ChecklistItems
             .Include(i => i.AssignedReviewer)
+            .Include(i => i.ApprovalSteps)
+                .ThenInclude(s => s.Reviewer)
             .FirstOrDefaultAsync(i => i.Id == itemId && i.ChecklistTemplateId == templateId);
 
         if (item == null)
@@ -311,6 +316,8 @@ public class ChecklistItemService : IChecklistItemService
 
         var item = await _context.ChecklistItems
             .Include(i => i.AssignedReviewer)
+            .Include(i => i.ApprovalSteps)
+                .ThenInclude(s => s.Reviewer)
             .FirstOrDefaultAsync(i => i.Id == itemId && i.ChecklistTemplateId == templateId);
 
         if (item == null)
@@ -377,6 +384,8 @@ public class ChecklistItemService : IChecklistItemService
         var todayUtc = clock.GetUtcNow().UtcDateTime.Date;
         var isOverdue = item.DueDate.HasValue && item.DueDate.Value.Date < todayUtc;
 
+        var approvalSteps = ChecklistApprovalStepMapper.MapItemSteps(item);
+
         return new ChecklistItemDto
         {
             Id = item.Id,
@@ -389,6 +398,8 @@ public class ChecklistItemService : IChecklistItemService
             DueDate = item.DueDate,
             IsOverdue = isOverdue,
             OrderIndex = item.OrderIndex,
+            ApprovalSteps = approvalSteps,
+            ApprovalStepSummary = approvalSteps.Select(s => s.StepName).ToList(),
             CreatedAtUtc = item.CreatedAtUtc
         };
     }

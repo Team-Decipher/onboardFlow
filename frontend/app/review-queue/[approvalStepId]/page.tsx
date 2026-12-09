@@ -8,7 +8,7 @@ import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
 import { StatusBadge } from "@/features/onboarding/components/StatusBadge";
 import { approveApprovalStep, getReviewTaskDetail } from "@/features/approvals/api";
-import { ReviewTaskDetail } from "@/features/approvals/types";
+import { ApproveStepResponse, ReviewTaskDetail } from "@/features/approvals/types";
 import {
   formatDueDateDisplay,
   formatShortDate,
@@ -30,14 +30,17 @@ function ReviewDocumentDetailContent() {
   const [reviewComment, setReviewComment] = useState("");
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [isApproving, setIsApproving] = useState(false);
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [approvalResult, setApprovalResult] = useState<ApproveStepResponse | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [staleConflict, setStaleConflict] = useState(false);
 
-  const isAlreadyApproved = task?.status?.trim().toLowerCase() === "approved";
+  const isAlreadyApproved =
+    Boolean(approvalResult) || task?.status?.trim().toLowerCase() === "approved";
 
   const handleOpenConfirm = () => {
     if (!task || isAlreadyApproved || isApproving) return;
     setActionError(null);
+    setStaleConflict(false);
     setIsConfirmOpen(true);
   };
 
@@ -51,7 +54,7 @@ function ReviewDocumentDetailContent() {
 
     setIsApproving(true);
     setActionError(null);
-    setActionSuccess(null);
+    setStaleConflict(false);
 
     try {
       const res = await approveApprovalStep(task.approvalStepId, reviewComment);
@@ -65,7 +68,7 @@ function ReviewDocumentDetailContent() {
               }
             : prev
         );
-        setActionSuccess(res.data.message || "Document approved successfully!");
+        setApprovalResult(res.data);
         setIsConfirmOpen(false);
         return;
       }
@@ -77,8 +80,9 @@ function ReviewDocumentDetailContent() {
       } else if (res.status === 404) {
         setActionError(res.message || "This approval step could not be found.");
       } else if (res.status === 409) {
+        setStaleConflict(true);
         setActionError(
-          res.message || "This approval step has already been processed and cannot be approved again."
+          res.message || "This approval step is no longer pending (already decided, rejected, or cancelled). Refresh your queue."
         );
       } else {
         setActionError(res.message || "Unable to approve this document. Please try again.");
@@ -126,11 +130,14 @@ function ReviewDocumentDetailContent() {
       }
     };
 
-    loadTask();
+    void loadTask();
     return () => {
       ignore = true;
     };
   }, [approvalStepId]);
+
+  const stepTitle = task ? task.stepName || task.stageName : "";
+  const isFinalStep = task ? task.stepNumber >= task.totalSteps : true;
 
   return (
     <RoleGuard allowedRoles={["Reviewer"]}>
@@ -140,7 +147,7 @@ function ReviewDocumentDetailContent() {
           <div>
             <Link
               href="/review-queue"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0b7c74] hover:text-[#096b64] transition-colors"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D7A78] hover:text-[#096462] transition-colors"
             >
               <span aria-hidden="true">←</span>
               <span>Back to review queue</span>
@@ -150,7 +157,7 @@ function ReviewDocumentDetailContent() {
           {loading ? (
             <div className="bg-white rounded-2xl border border-slate-200/80 p-16 text-center shadow-2xs">
               <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
-                <div className="w-4 h-4 border-2 border-[#0b7c74] border-t-transparent rounded-full animate-spin" />
+                <div className="w-4 h-4 border-2 border-[#0D7A78] border-t-transparent rounded-full animate-spin" />
                 <span>Loading document review details...</span>
               </div>
             </div>
@@ -175,7 +182,48 @@ function ReviewDocumentDetailContent() {
               <div className="mt-6">
                 <Link
                   href="/review-queue"
-                  className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-[#0b7c74] hover:bg-[#096b64] text-white text-xs font-semibold transition-colors"
+                  className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-[#0D7A78] hover:bg-[#096462] text-white text-xs font-semibold transition-colors"
+                >
+                  Back to review queue
+                </Link>
+              </div>
+            </div>
+          ) : approvalResult ? (
+            /* Post-Approval Confirmation State (36/Interface states.png) */
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-8 sm:p-12 max-w-xl mx-auto text-center shadow-2xs space-y-5">
+              <div className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                Approved
+              </div>
+
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                  Document approved
+                </h1>
+                <p className="text-sm text-slate-600 mt-2 leading-relaxed">
+                  {approvalResult.isFinalApproval
+                    ? "Final approval complete. This document is now Approved."
+                    : "Sent to the next reviewer. Your decision is saved in the audit history."}
+                </p>
+              </div>
+
+              {!approvalResult.isFinalApproval && approvalResult.nextStep && (
+                <div className="rounded-xl border border-slate-200 bg-[#f8fafb] px-4 py-3 text-xs text-slate-700">
+                  <span className="font-semibold text-slate-900">Next stage:</span>{" "}
+                  Step {approvalResult.nextStep.stepNumber} of {approvalResult.nextStep.totalSteps} ·{" "}
+                  {approvalResult.nextStep.stepName} ({approvalResult.nextStep.reviewerName})
+                </div>
+              )}
+
+              {approvalResult.isFinalApproval && approvalResult.caseCompleted && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+                  All required documents for {task.caseCode} are now approved. The onboarding case has been marked Completed.
+                </div>
+              )}
+
+              <div className="pt-2">
+                <Link
+                  href="/review-queue"
+                  className="inline-flex items-center justify-center px-6 py-2.5 rounded-xl bg-[#0D7A78] hover:bg-[#096462] text-white text-xs font-semibold transition-colors shadow-sm"
                 >
                   Back to review queue
                 </Link>
@@ -219,14 +267,11 @@ function ReviewDocumentDetailContent() {
                         {task.uploadedByName}
                       </div>
                     </div>
-                    <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-600">
-                      Preview slot (US-24)
-                    </span>
                   </div>
 
                   <div className="p-6">
                     <div className="rounded-2xl border border-dashed border-slate-200 bg-[#f8fafb] min-h-[380px] flex flex-col items-center justify-center p-8 text-center">
-                      <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 shadow-2xs flex items-center justify-center text-[#0b7c74] mb-4">
+                      <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 shadow-2xs flex items-center justify-center text-[#0D7A78] mb-4">
                         <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path
                             strokeLinecap="round"
@@ -241,15 +286,14 @@ function ReviewDocumentDetailContent() {
                         Version {task.versionNumber} · Uploaded on {formatShortDate(task.uploadedAt)} by{" "}
                         {task.uploadedByName}
                       </p>
-                      <div className="mt-4 max-w-md rounded-xl bg-white border border-slate-200/80 px-4 py-3 text-xs text-slate-600 leading-relaxed">
-                        Inline file preview and secure Blob Storage download will be enabled with{" "}
-                        <span className="font-semibold text-slate-800">US-24 (Document download)</span>.
-                      </div>
+                      <p className="text-xs text-slate-500 mt-3 max-w-sm">
+                        Use the Download button above to inspect the submitted document file directly.
+                      </p>
                     </div>
                   </div>
                 </section>
 
-                {/* Right Column: Decision Panel */}
+                {/* Right Column: Decision Panel (19/Review document.png) */}
                 <aside className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/80 p-6 shadow-2xs space-y-5">
                   <div className="flex items-center justify-between gap-3">
                     <StatusBadge status={task.status} />
@@ -258,7 +302,7 @@ function ReviewDocumentDetailContent() {
                         task.isOverdue
                           ? "text-[#b45309]"
                           : isDueTodayUtc(task.dueDate)
-                          ? "text-[#0b7c74]"
+                          ? "text-[#0D7A78]"
                           : "text-slate-500"
                       }`}
                     >
@@ -267,7 +311,7 @@ function ReviewDocumentDetailContent() {
                   </div>
 
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">{task.stageName}</h2>
+                    <h2 className="text-lg font-bold text-slate-900">{stepTitle}</h2>
                     <p className="text-xs text-slate-500 mt-1">
                       Step {task.stepNumber} of {task.totalSteps} · Assigned to{" "}
                       {task.assignedReviewerName}
@@ -282,7 +326,7 @@ function ReviewDocumentDetailContent() {
                     </p>
                   </div>
 
-                  {/* Review comment input slot (wired in US-28 / US-29) */}
+                  {/* Review comment input */}
                   <div>
                     <label
                       htmlFor="review-comment"
@@ -297,31 +341,44 @@ function ReviewDocumentDetailContent() {
                       value={reviewComment}
                       onChange={(e) => setReviewComment(e.target.value)}
                       disabled={isAlreadyApproved || isApproving}
-                      placeholder="Add a note for the client..."
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0b7c74] focus:border-transparent disabled:bg-slate-50 disabled:text-slate-500"
+                      placeholder="Add an optional approval note or instructions..."
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0D7A78] focus:border-transparent disabled:bg-slate-50 disabled:text-slate-500"
                     />
                   </div>
-
-                  {actionSuccess && (
-                    <div
-                      role="status"
-                      className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
-                    >
-                      {actionSuccess}
-                    </div>
-                  )}
 
                   {actionError && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+                      className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-medium text-rose-800 space-y-2"
                     >
-                      {actionError}
+                      <p>{actionError}</p>
+                      {staleConflict && (
+                        <Link
+                          href="/review-queue"
+                          className="inline-block font-semibold text-rose-900 underline"
+                        >
+                          Refresh review queue
+                        </Link>
+                      )}
                     </div>
                   )}
 
                   {/* Decision actions */}
                   <div className="space-y-2.5">
+                    {!isAlreadyApproved && (
+                      <button
+                        type="button"
+                        onClick={handleOpenConfirm}
+                        disabled={isApproving}
+                        className="w-full py-2.5 px-4 rounded-xl bg-[#0D7A78] hover:bg-[#096462] disabled:bg-[#0D7A78]/55 text-white text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                      >
+                        {isApproving && (
+                          <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        )}
+                        <span>{isApproving ? "Approving..." : "Approve document"}</span>
+                      </button>
+                    )}
+
                     {!isAlreadyApproved && (
                       <button
                         type="button"
@@ -343,60 +400,20 @@ function ReviewDocumentDetailContent() {
                             }
                           }
                           router.push(
-                            `/review-queue/${encodeURIComponent(stepId)}/return-for-correction`
+                            `/review-queue/${encodeURIComponent(stepId)}/return`
                           );
                         }}
-                        className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+                        className="w-full py-2.5 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
                       >
                         Return for correction
                       </button>
                     )}
-                    {!isAlreadyApproved && (
-                      <button
-                        type="button"
-                        onClick={handleOpenConfirm}
-                        disabled={isApproving}
-                        className="w-full py-2.5 px-4 rounded-xl bg-[#0b7c74] hover:bg-[#096b64] disabled:bg-[#0b7c74]/55 text-white text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                      >
-                        {isApproving && (
-                          <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        )}
-                        <span>{isApproving ? "Approving..." : "Approve document"}</span>
-                      </button>
-                    )}
-                    {!isAlreadyApproved && (
-                      <button
-                        type="button"
-                        disabled={isApproving}
-                        onClick={() => {
-                          if (isAlreadyApproved || isApproving) return;
-                          const stepId = approvalStepId ?? "";
-                          const trimmed = reviewComment.trim();
-                          if (typeof window !== "undefined" && stepId) {
-                            if (trimmed) {
-                              sessionStorage.setItem(
-                                `onboardflow_reject_draft_${stepId}`,
-                                trimmed
-                              );
-                            } else {
-                              sessionStorage.removeItem(
-                                `onboardflow_reject_draft_${stepId}`
-                              );
-                            }
-                          }
-                          router.push(
-                            `/review-queue/${encodeURIComponent(stepId)}/reject`
-                          );
-                        }}
-                        className="w-full py-2.5 px-4 rounded-xl bg-[#b9382c] hover:bg-[#a12f24] disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
-                      >
-                        Reject document
-                      </button>
-                    )}
-                    <p className="text-[11px] text-slate-400 text-center">
-                      {isAlreadyApproved
-                        ? "This approval step has been completed."
-                        : "Approve, return for correction, or reject this document using the decision actions above."}
+
+                    {/* Dynamic next-step routing context */}
+                    <p className="text-[11px] text-slate-500 text-center pt-1">
+                      {isFinalStep
+                        ? "Final approval marks this document as Approved."
+                        : `Approval routes this version to ${task.nextStepName || "the next reviewer"}.`}
                     </p>
                   </div>
 
@@ -410,7 +427,7 @@ function ReviewDocumentDetailContent() {
             </>
           )}
 
-          {isConfirmOpen && (
+          {isConfirmOpen && task && (
             <div
               role="dialog"
               aria-modal="true"
@@ -425,7 +442,9 @@ function ReviewDocumentDetailContent() {
                 </div>
                 <div className="p-6 space-y-5">
                   <p className="text-sm text-slate-600 leading-relaxed">
-                    Are you sure you want to approve this document?
+                    {isFinalStep
+                      ? `Confirm final approval for "${task.checklistItemName}"? This will mark the document as Approved.`
+                      : `Confirm "${stepTitle}" for "${task.checklistItemName}"? This version will route automatically to ${task.nextStepName || "the next reviewer"}.`}
                   </p>
                   <div className="flex items-center justify-end gap-3">
                     <button
@@ -440,7 +459,7 @@ function ReviewDocumentDetailContent() {
                       type="button"
                       onClick={handleConfirmApproval}
                       disabled={isApproving}
-                      className="px-4 py-2 rounded-xl bg-[#0b7c74] hover:bg-[#096b64] disabled:bg-[#0b7c74]/55 text-white text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center gap-2"
+                      className="px-4 py-2 rounded-xl bg-[#0D7A78] hover:bg-[#096462] disabled:bg-[#0D7A78]/55 text-white text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center gap-2"
                     >
                       {isApproving && (
                         <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />

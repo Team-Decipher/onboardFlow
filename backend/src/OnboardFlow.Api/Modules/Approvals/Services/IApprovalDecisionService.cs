@@ -24,4 +24,13 @@ public interface IApprovalDecisionService
         string? reviewerRole,
         ReturnForCorrectionRequestDto request,
         CancellationToken ct = default);
+
+    Task<RejectApprovalStepResult> RejectStepAsync(
+        Guid approvalStepId,
+        Guid reviewerUserId,
+        string? reviewerName,
+        string? reviewerEmail,
+        string? reviewerRole,
+        RejectApprovalStepRequestDto request,
+        CancellationToken ct = default);
 }

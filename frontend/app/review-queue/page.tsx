@@ -31,6 +31,7 @@ export default function ReviewQueuePage() {
   const [dueDateFilter, setDueDateFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [flashMessage, setFlashMessage] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
@@ -44,6 +45,14 @@ export default function ReviewQueuePage() {
         });
 
         if (ignore) return;
+
+        if (typeof window !== "undefined") {
+          const flash = sessionStorage.getItem("onboardflow_queue_flash");
+          if (flash) {
+            setFlashMessage(flash);
+            sessionStorage.removeItem("onboardflow_queue_flash");
+          }
+        }
 
         if (res.ok && res.data) {
           setSummary(res.data.summary);
@@ -206,6 +215,23 @@ export default function ReviewQueuePage() {
             )}
           </div>
 
+          {/* Flash confirmation banner after Return for correction */}
+          {flashMessage && (
+            <div
+              role="status"
+              className="rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3.5 flex items-center justify-between gap-4"
+            >
+              <p className="text-xs font-medium text-emerald-900">{flashMessage}</p>
+              <button
+                type="button"
+                onClick={() => setFlashMessage(null)}
+                className="text-xs font-semibold text-emerald-700 hover:text-emerald-950 cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {/* Error Banner */}
           {error && (
             <div className="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 flex items-center justify-between gap-4">
@@ -313,7 +339,12 @@ export default function ReviewQueuePage() {
                             </td>
 
                             <td className="py-4 px-6 text-xs font-medium text-slate-700">
-                              {item.stageName}
+                              <div>{item.stepName || item.stageName}</div>
+                              {item.totalSteps && item.totalSteps > 1 && (
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  Step {item.sequenceOrder} of {item.totalSteps}
+                                </div>
+                              )}
                             </td>
 
                             <td className="py-4 px-6 text-xs text-slate-600">

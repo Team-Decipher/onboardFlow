@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations.Schema;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 
@@ -26,6 +28,8 @@ public class ApprovalStep
     public User? Reviewer { get; set; }
 
     public int SequenceOrder { get; set; } = 1;
+    public int TotalSteps { get; set; } = 1;
+    public string StepName { get; set; } = string.Empty;
     public ApprovalStepStatus Status { get; set; } = ApprovalStepStatus.Pending;
 
     public DateTime? DueDate { get; set; }
@@ -34,6 +38,24 @@ public class ApprovalStep
     public Guid? ApprovedByUserId { get; set; }
     public DateTime? ReviewedAtUtc { get; set; }
 
+    public Guid RowVersion { get; set; } = Guid.NewGuid();
+
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAtUtc { get; set; }
+
+    public ICollection<ApprovalAction> Actions { get; set; } = new List<ApprovalAction>();
+
+    [NotMapped]
+    public DateTime CreatedAt
+    {
+        get => CreatedAtUtc;
+        set => CreatedAtUtc = value;
+    }
+
+    [NotMapped]
+    public DateTime? DecidedAt
+    {
+        get => ReviewedAtUtc;
+        set => ReviewedAtUtc = value;
+    }
 }

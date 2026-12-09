@@ -187,13 +187,15 @@ public class CaseQueryService : ICaseQueryService
         {
             foreach (var step in dbSteps.OrderBy(s => s.SequenceOrder))
             {
-                var stepName = step.SequenceOrder switch
-                {
-                    1 => "Legal Review",
-                    2 => "Finance Review",
-                    3 => "Final Approval",
-                    _ => $"Step {step.SequenceOrder}"
-                };
+                var stepName = !string.IsNullOrWhiteSpace(step.StepName)
+                    ? step.StepName
+                    : step.SequenceOrder switch
+                    {
+                        1 => "Legal Review",
+                        2 => "Finance Review",
+                        3 => "Final Approval",
+                        _ => $"Step {step.SequenceOrder}"
+                    };
 
                 var stepStatus = step.Status switch
                 {
@@ -202,6 +204,7 @@ public class CaseQueryService : ICaseQueryService
                     Modules.Approvals.Domain.ApprovalStepStatus.Pending => "Pending review",
                     Modules.Approvals.Domain.ApprovalStepStatus.Skipped => "Skipped",
                     Modules.Approvals.Domain.ApprovalStepStatus.Reassigned => "Reassigned",
+                    Modules.Approvals.Domain.ApprovalStepStatus.Cancelled => "Cancelled",
                     _ => "Awaiting prior step"
                 };
 

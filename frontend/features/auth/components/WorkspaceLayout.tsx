@@ -30,7 +30,7 @@ export function WorkspaceLayout({
           { label: "Client organisations", href: "/client-organisations" },
           { label: "Client types", href: "/admin/client-types" },
           { label: "Checklist templates", href: "/admin/checklists" },
-          { label: "Approval workflows", href: "/admin/workflows" },
+          { label: "Approval workflows", href: "/approval-workflows" },
           { label: "User accounts", href: "/admin/users" },
           { label: "Reviewer workload", href: "/admin/reviewer-workload" },
           { label: "Audit log", href: "/admin/audit-log" },
@@ -91,7 +91,10 @@ export function WorkspaceLayout({
                   item.href !== "/overview" &&
                   (pathname.startsWith(item.href) ||
                     (item.href === "/admin/checklists" &&
-                      pathname.startsWith("/admin/checklist-templates"))));
+                      pathname.startsWith("/admin/checklist-templates")) ||
+                    (item.href === "/approval-workflows" &&
+                      (pathname.startsWith("/admin/workflows") ||
+                        pathname.startsWith("/checklists/")))));
               return (
                 <Link
                   key={item.href}

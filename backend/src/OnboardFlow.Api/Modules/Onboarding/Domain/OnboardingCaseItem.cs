@@ -20,6 +20,9 @@ public class OnboardingCaseItem
     public Guid OnboardingCaseId { get; set; }
     public OnboardingCase? OnboardingCase { get; set; }
 
+    public Guid? ChecklistItemId { get; set; }
+    public OnboardFlow.Api.Modules.Checklists.Domain.ChecklistItem? ChecklistItem { get; set; }
+
     public string DocumentName { get; set; } = string.Empty;
     public bool IsRequired { get; set; } = true;
     public int OrderIndex { get; set; } = 1;

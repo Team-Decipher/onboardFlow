@@ -9,6 +9,8 @@ export function middleware(request: NextRequest) {
   const isAuthRoute = pathname.startsWith('/login');
   const isProtectedWorkspace =
     pathname.startsWith('/admin') ||
+    pathname.startsWith('/approval-workflows') ||
+    pathname.startsWith('/checklists') ||
     pathname.startsWith('/dashboard') ||
     pathname.startsWith('/manager') ||
     pathname.startsWith('/onboarding-cases') ||
@@ -29,7 +31,11 @@ export function middleware(request: NextRequest) {
   }
 
   // 3. Role-based Route Enforcement for Admin area
-  if (pathname.startsWith('/admin')) {
+  if (
+    pathname.startsWith('/admin') ||
+    pathname.startsWith('/approval-workflows') ||
+    pathname.startsWith('/checklists')
+  ) {
     if (role !== 'Administrator') {
       const unauthorizedUrl = new URL('/unauthorized', request.url);
       return NextResponse.redirect(unauthorizedUrl);
@@ -42,6 +48,9 @@ export function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     '/admin/:path*',
+    '/approval-workflows',
+    '/approval-workflows/:path*',
+    '/checklists/:path*',
     '/dashboard/:path*',
     '/manager/:path*',
     '/onboarding-cases/:path*',

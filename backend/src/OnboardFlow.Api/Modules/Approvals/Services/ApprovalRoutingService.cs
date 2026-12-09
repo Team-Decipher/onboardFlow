@@ -23,11 +23,16 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
 {
     private readonly AppDbContext _context;
     private readonly IDocumentReader? _documentReader;
+    private readonly TimeProvider _timeProvider;
 
-    public ApprovalRoutingService(AppDbContext context, IDocumentReader? documentReader = null)
+    public ApprovalRoutingService(
+        AppDbContext context,
+        IDocumentReader? documentReader = null,
+        TimeProvider? timeProvider = null)
     {
         _context = context;
         _documentReader = documentReader;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<RouteDocumentResult> RouteDocumentToReviewerAsync(
@@ -99,8 +104,25 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             fileNameSynced = true;
         }
 
-        var reviewer = item.AssignedReviewer;
-        if (!item.AssignedReviewerId.HasValue || reviewer is null || !reviewer.IsActive)
+        var configuredSteps = await ApprovalSequenceResolver.ResolveConfiguredSequenceAsync(
+            _context, item, item.OnboardingCase, ct);
+        var firstConfiguredStep = configuredSteps.Count > 0 ? configuredSteps[0] : null;
+
+        User? reviewer;
+        Guid? targetReviewerId;
+        if (firstConfiguredStep is not null)
+        {
+            targetReviewerId = firstConfiguredStep.ReviewerId;
+            reviewer = firstConfiguredStep.Reviewer
+                ?? await _context.Users.FirstOrDefaultAsync(u => u.Id == firstConfiguredStep.ReviewerId, ct);
+        }
+        else
+        {
+            targetReviewerId = item.AssignedReviewerId;
+            reviewer = item.AssignedReviewer;
+        }
+
+        if (!targetReviewerId.HasValue || reviewer is null || !reviewer.IsActive)
         {
             var statusUpdated = false;
             if (versionNumber is > 1 &&
@@ -128,7 +150,7 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
                 HasDocument = true,
                 Routed = false,
                 Status = item.Status,
-                Warning = item.AssignedReviewerId.HasValue && reviewer is not null
+                Warning = targetReviewerId.HasValue && reviewer is not null
                     ? $"Assigned reviewer '{reviewer.FullName}' for '{item.DocumentName}' is deactivated. Assign an active reviewer to route this document for review."
                     : $"No reviewer is assigned to '{item.DocumentName}'. Assign a reviewer to route this document for review."
             };
@@ -181,7 +203,12 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
         }
 
         var (actorName, actorEmail, actorRole) = await ResolveActorInfoAsync(command, ct);
-        var now = DateTime.UtcNow;
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var totalSteps = configuredSteps.Count > 0 ? configuredSteps.Count : 1;
+        var stepName = firstConfiguredStep?.StepName ?? string.Empty;
+        var stepDueDate = firstConfiguredStep is not null && firstConfiguredStep.DueInDays > 0
+            ? now.AddDays(firstConfiguredStep.DueInDays)
+            : item.DueDate;
 
         var approvalStep = new ApprovalStep
         {
@@ -193,16 +220,22 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             DocumentVersionNumber = resolvedVersionNumber,
             ReviewerId = reviewer.Id,
             SequenceOrder = 1,
+            TotalSteps = totalSteps,
+            StepName = stepName,
             Status = ApprovalStepStatus.Pending,
-            DueDate = item.DueDate,
+            DueDate = stepDueDate,
+            RowVersion = Guid.NewGuid(),
             CreatedAtUtc = now,
             UpdatedAtUtc = now
         };
 
         var caseRef = item.OnboardingCase?.ReferenceCode ?? item.OnboardingCaseId.ToString();
-        var dueDateText = item.DueDate.HasValue
-            ? item.DueDate.Value.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)
+        var dueDateText = stepDueDate.HasValue
+            ? stepDueDate.Value.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)
             : "No due date";
+        var stepLabel = string.IsNullOrWhiteSpace(stepName)
+            ? $"Step 1 of {totalSteps}"
+            : $"{stepName} (Step 1 of {totalSteps})";
 
         var auditEntry = new AuditEntry
         {
@@ -216,7 +249,7 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             TargetEntity = nameof(ApprovalStep),
             TargetId = approvalStep.Id.ToString(),
             TimestampUtc = now,
-            Details = $"Routed '{item.DocumentName}' (v{resolvedVersionNumber}) for case {caseRef} to reviewer '{reviewer.FullName}' (due: {dueDateText})."
+            Details = $"Routed '{item.DocumentName}' (v{resolvedVersionNumber}) for case {caseRef} — {stepLabel} to reviewer '{reviewer.FullName}' (due: {dueDateText})."
         };
 
         if (_context.Database.IsRelational())
@@ -298,8 +331,10 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             .Include(s => s.Reviewer)
             .AsNoTracking()
             .Where(s => s.OnboardingCaseId == domainCase.Id)
-            .OrderByDescending(s => s.CreatedAtUtc)
-            .ThenBy(s => s.SequenceOrder)
+            .OrderBy(s => s.Status == ApprovalStepStatus.Pending ? 0 : 1)
+            .ThenByDescending(s => s.DocumentVersionNumber)
+            .ThenByDescending(s => s.SequenceOrder)
+            .ThenByDescending(s => s.CreatedAtUtc)
             .ToListAsync(ct);
 
         var stepsByItemId = caseSteps
@@ -460,6 +495,8 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             ReviewerId = step.ReviewerId,
             ReviewerName = reviewerName ?? step.Reviewer?.FullName ?? "Assigned Reviewer",
             SequenceOrder = step.SequenceOrder,
+            TotalSteps = step.TotalSteps,
+            StepName = step.StepName,
             Status = step.Status.ToString(),
             DecisionComment = step.DecisionComment,
             ReviewedAtUtc = step.ReviewedAtUtc,

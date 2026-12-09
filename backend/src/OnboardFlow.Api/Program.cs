@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Data;
 using OnboardFlow.Api.Models;
 using FluentValidation;
@@ -15,8 +16,10 @@ using OnboardFlow.Api.Modules.Approvals.Services;
 using OnboardFlow.Api.Modules.Approvals.Validators;
 using OnboardFlow.Api.Modules.Cases.Repositories;
 using OnboardFlow.Api.Modules.Cases.Services;
+using OnboardFlow.Api.Modules.Checklists.DTOs;
 using OnboardFlow.Api.Modules.Checklists.Repositories;
 using OnboardFlow.Api.Modules.Checklists.Services;
+using OnboardFlow.Api.Modules.Checklists.Validators;
 using OnboardFlow.Api.Controllers;
 using OnboardFlow.Api.Modules.Documents.Application;
 using OnboardFlow.Api.Modules.Documents.Application.Abstractions;
@@ -38,6 +41,8 @@ builder.Services.AddOpenApi();
 builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddScoped<IChecklistItemRepository, ChecklistItemRepository>();
 builder.Services.AddScoped<IChecklistItemService, ChecklistItemService>();
+builder.Services.AddScoped<IValidator<UpdateChecklistItemApprovalStepsRequestDto>, UpdateChecklistItemApprovalStepsRequestValidator>();
+builder.Services.AddScoped<IChecklistApprovalWorkflowService, ChecklistApprovalWorkflowService>();
 builder.Services.AddScoped<IChecklistTemplateService, ChecklistTemplateService>();
 builder.Services.AddScoped<IPasswordHasher, Sha256PasswordHasher>();
 builder.Services.AddScoped<IAuthService, AuthService>();
@@ -83,6 +88,7 @@ builder.Services.AddScoped<IApprovalRoutingService, ApprovalRoutingService>();
 builder.Services.AddScoped<IReviewerQueueService, ReviewerQueueService>();
 builder.Services.AddScoped<IValidator<RejectDocumentRequestDto>, RejectDocumentRequestValidator>();
 builder.Services.AddScoped<IValidator<ReturnForCorrectionRequestDto>, ReturnForCorrectionRequestValidator>();
+builder.Services.AddScoped<IValidator<RejectApprovalStepRequestDto>, RejectApprovalStepRequestValidator>();
 builder.Services.AddScoped<IApprovalDecisionService, ApprovalDecisionService>();
 builder.Services.AddScoped<IApprovalService, ApprovalService>();
 builder.Services.AddScoped<IApprovalReassignmentRepository, ApprovalReassignmentRepository>();
@@ -143,7 +149,7 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(AuthorizationPolicies.Configure);
 
 var app = builder.Build();
 
