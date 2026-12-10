@@ -391,7 +391,11 @@ function YourOnboardingContent() {
 
                   <div className="pt-1">
                     <Link
-                      href="/client/documents/upload"
+                      href={
+                        caseData.id && actionRequiredItem.id
+                          ? `/client/documents/upload?caseId=${encodeURIComponent(caseData.id)}&itemId=${encodeURIComponent(actionRequiredItem.id)}&itemName=${encodeURIComponent(actionRequiredItem.documentName)}`
+                          : "/client/documents"
+                      }
                       className="inline-flex items-center gap-2 px-4 py-2 bg-[#1d58d8] hover:bg-[#1a4dc0] text-white text-xs font-semibold rounded-lg shadow-2xs transition"
                     >
                       <span>Correct {actionRequiredItem.documentName.toLowerCase()}</span>
