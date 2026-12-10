@@ -73,10 +73,11 @@ public class CaseDetailsQueryTests
         Assert.NotNull(authAttr.Roles);
 
         var roles = authAttr.Roles.Split(',').Select(r => r.Trim()).ToList();
-        Assert.Equal(3, roles.Count);
+        Assert.Equal(4, roles.Count);
         Assert.Contains(AppRoles.Administrator, roles);
         Assert.Contains(AppRoles.OnboardingManager, roles);
         Assert.Contains(AppRoles.Reviewer, roles);
+        Assert.Contains(AppRoles.Client, roles);
         Assert.DoesNotContain("Onboarding Manager", roles);
     }
 

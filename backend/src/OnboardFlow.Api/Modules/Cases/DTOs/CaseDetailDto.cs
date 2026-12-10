@@ -6,12 +6,14 @@ namespace OnboardFlow.Api.Modules.Cases.DTOs;
 public class CaseDetailDto
 {
     public Guid Id { get; set; }
+    public Guid ClientOrganisationId { get; set; }
     public string CaseReference { get; set; } = string.Empty;
     public string ClientCode { get; set; } = string.Empty;
     public string ClientOrganisationName { get; set; } = string.Empty;
     public string ClientTypeName { get; set; } = string.Empty;
     public string ChecklistTemplateName { get; set; } = string.Empty;
     public string CaseOwnerName { get; set; } = string.Empty;
+    public string? CaseOwnerEmail { get; set; }
     public DateTime StartDate { get; set; }
     public string Stage { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
@@ -38,6 +40,7 @@ public class CaseDetailChecklistItemDto
     public DateTime? DueDate { get; set; }
     public string DueDateDisplay { get; set; } = string.Empty;
     public string Status { get; set; } = "Not submitted"; // "Approved", "Pending review", "Needs correction", "Rejected", "Not submitted"
+    public string? RejectionComment { get; set; }
 }
 
 public class CaseDetailApprovalStepDto

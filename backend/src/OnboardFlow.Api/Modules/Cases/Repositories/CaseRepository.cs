@@ -34,6 +34,38 @@ public class CaseRepository : ICaseRepository
             .ToListAsync();
     }
 
+    public async Task<IReadOnlyList<OnboardingCase>> GetCasesByClientOrganisationAsync(Guid clientOrganisationId)
+    {
+        return await _context.OnboardingCases
+            .Where(c => c.ClientOrganisationId == clientOrganisationId)
+            .Include(c => c.ClientOrganisation)
+            .Include(c => c.OwnerUser)
+            .Include(c => c.ClientType)
+                .ThenInclude(t => t!.DefaultChecklistTemplate)
+            .Include(c => c.Items)
+                .ThenInclude(i => i.AssignedReviewer)
+            .OrderByDescending(c => c.CreatedAtUtc)
+            .ThenBy(c => c.Id)
+            .AsNoTracking()
+            .ToListAsync();
+    }
+
+    public async Task<OnboardingCase?> GetLatestCaseForClientOrganisationAsync(Guid clientOrganisationId)
+    {
+        return await _context.OnboardingCases
+            .Where(c => c.ClientOrganisationId == clientOrganisationId)
+            .Include(c => c.ClientOrganisation)
+            .Include(c => c.OwnerUser)
+            .Include(c => c.ClientType)
+                .ThenInclude(t => t!.DefaultChecklistTemplate)
+            .Include(c => c.Items)
+                .ThenInclude(i => i.AssignedReviewer)
+            .OrderByDescending(c => c.CreatedAtUtc)
+            .ThenBy(c => c.Id)
+            .AsNoTracking()
+            .FirstOrDefaultAsync();
+    }
+
     public async Task<OnboardingCase?> GetCaseByIdAsync(Guid id)
     {
         return await _context.OnboardingCases

@@ -95,6 +95,39 @@ public class CaseQueryService : ICaseQueryService
         return dtoList;
     }
 
+    public async Task<IReadOnlyList<CaseSummaryDto>> GetMyCasesAsync(Guid clientOrganisationId, string? search = null, string? status = null)
+    {
+        var cases = await _repository.GetCasesByClientOrganisationAsync(clientOrganisationId);
+        var query = cases.AsEnumerable();
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(c =>
+                c.ReferenceCode.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                (c.ClientOrganisation != null && c.ClientOrganisation.Name.Contains(term, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        var dtoList = query.Select(MapToDto).ToList();
+
+        if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            var trimmedStatus = status.Trim();
+            dtoList = dtoList.Where(c => string.Equals(c.Status, trimmedStatus, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        return dtoList;
+    }
+
+    public async Task<CaseDetailDto?> GetMyCaseDetailAsync(Guid clientOrganisationId)
+    {
+        var onboardingCase = await _repository.GetLatestCaseForClientOrganisationAsync(clientOrganisationId);
+        if (onboardingCase == null)
+            return null;
+
+        return await MapToDetailDtoAsync(onboardingCase);
+    }
+
     public async Task<CaseFilterOptionsDto> GetFilterOptionsAsync()
     {
         var owners = await _repository.GetCaseOwnersAsync();
@@ -204,6 +237,23 @@ public class CaseQueryService : ICaseQueryService
 
         // Fetch real approval steps (empty list if none exist)
         var dbSteps = await _repository.GetApprovalStepsForCaseAsync(c.Id);
+        var rejectionCommentsByItemId = dbSteps
+            .Where(s => !string.IsNullOrWhiteSpace(s.DecisionComment))
+            .OrderByDescending(s => s.ReviewedAtUtc ?? s.UpdatedAtUtc ?? s.CreatedAtUtc)
+            .GroupBy(s => s.CaseChecklistItemId)
+            .ToDictionary(g => g.Key, g => g.First().DecisionComment);
+
+        if (rejectionCommentsByItemId.Count > 0)
+        {
+            foreach (var item in checklistItems)
+            {
+                if (rejectionCommentsByItemId.TryGetValue(item.Id, out var comment))
+                {
+                    item.RejectionComment = comment;
+                }
+            }
+        }
+
         var approvalSteps = new List<CaseDetailApprovalStepDto>();
 
         if (dbSteps.Any())
@@ -300,12 +350,14 @@ public class CaseQueryService : ICaseQueryService
         return new CaseDetailDto
         {
             Id = c.Id,
+            ClientOrganisationId = c.ClientOrganisationId,
             CaseReference = c.ReferenceCode,
             ClientCode = clientCode,
             ClientOrganisationName = c.ClientOrganisation?.Name ?? "Unknown Organisation",
             ClientTypeName = c.ClientType?.Name ?? "Standard",
             ChecklistTemplateName = templateName,
             CaseOwnerName = c.OwnerUser?.FullName ?? "Unassigned",
+            CaseOwnerEmail = c.OwnerUser?.Email,
             StartDate = c.CreatedAtUtc,
             Stage = stage,
             Status = normalizedStatus,
