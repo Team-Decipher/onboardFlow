@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using OnboardFlow.Api.Modules.Approvals.Services;
 using OnboardFlow.Api.Modules.Cases.DTOs;
 using OnboardFlow.Api.Modules.Cases.Repositories;
+using OnboardFlow.Api.Modules.Documents.Contracts;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
 
 namespace OnboardFlow.Api.Modules.Cases.Services;
@@ -12,10 +13,12 @@ namespace OnboardFlow.Api.Modules.Cases.Services;
 public class CaseQueryService : ICaseQueryService
 {
     private readonly ICaseRepository _repository;
+    private readonly IDocumentReader? _documentReader;
 
-    public CaseQueryService(ICaseRepository repository)
+    public CaseQueryService(ICaseRepository repository, IDocumentReader? documentReader = null)
     {
         _repository = repository;
+        _documentReader = documentReader;
     }
 
     public async Task<IReadOnlyList<CaseSummaryDto>> SearchCasesAsync(string? search, string? stage, string? ownerId, string? status, string? clientType = null)
@@ -237,20 +240,42 @@ public class CaseQueryService : ICaseQueryService
 
         // Fetch real approval steps (empty list if none exist)
         var dbSteps = await _repository.GetApprovalStepsForCaseAsync(c.Id);
-        var rejectionCommentsByItemId = dbSteps
-            .Where(s => !string.IsNullOrWhiteSpace(s.DecisionComment))
+        var latestStepByItemId = dbSteps
             .OrderByDescending(s => s.ReviewedAtUtc ?? s.UpdatedAtUtc ?? s.CreatedAtUtc)
             .GroupBy(s => s.CaseChecklistItemId)
-            .ToDictionary(g => g.Key, g => g.First().DecisionComment);
+            .ToDictionary(g => g.Key, g => g.First());
 
-        if (rejectionCommentsByItemId.Count > 0)
+        var docVersionsByItemId = new Dictionary<Guid, int>();
+        if (_documentReader is not null)
         {
-            foreach (var item in checklistItems)
+            var caseDocs = await _documentReader.GetDocumentsForCaseAsync(c.Id);
+            foreach (var doc in caseDocs)
             {
-                if (rejectionCommentsByItemId.TryGetValue(item.Id, out var comment))
+                if (doc.CurrentVersionNumber > 0)
                 {
-                    item.RejectionComment = comment;
+                    docVersionsByItemId[doc.ChecklistItemId] = doc.CurrentVersionNumber;
                 }
+            }
+        }
+
+        foreach (var item in checklistItems)
+        {
+            if (latestStepByItemId.TryGetValue(item.Id, out var latestStep))
+            {
+                if (!string.IsNullOrWhiteSpace(latestStep.DecisionComment))
+                {
+                    item.RejectionComment = latestStep.DecisionComment;
+                }
+
+                if (latestStep.DocumentVersionNumber > 0)
+                {
+                    item.CurrentVersionNumber = latestStep.DocumentVersionNumber;
+                }
+            }
+
+            if (docVersionsByItemId.TryGetValue(item.Id, out var currentVersion))
+            {
+                item.CurrentVersionNumber = currentVersion;
             }
         }
 

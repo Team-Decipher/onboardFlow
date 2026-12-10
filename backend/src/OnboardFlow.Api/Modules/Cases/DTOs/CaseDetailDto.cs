@@ -41,6 +41,7 @@ public class CaseDetailChecklistItemDto
     public string DueDateDisplay { get; set; } = string.Empty;
     public string Status { get; set; } = "Not submitted"; // "Approved", "Pending review", "Needs correction", "Rejected", "Not submitted"
     public string? RejectionComment { get; set; }
+    public int? CurrentVersionNumber { get; set; }
 }
 
 public class CaseDetailApprovalStepDto
