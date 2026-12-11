@@ -4,6 +4,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Data;
@@ -858,6 +860,504 @@ public sealed class SequentialApprovalPostgreSqlTests : IAsyncLifetime
             Assert.Equal(3, approve.Response.NextStep.TotalSteps);
             Assert.Equal("Finance review", approve.Response.NextStep.StepName);
             Assert.Equal(scenario.Reviewer2.Id, approve.Response.NextStep.ReviewerId);
+        }
+    }
+
+    [PostgresFact]
+    public async Task ConcurrentFinalApprovalsOnLastTwoRequiredDocuments_AlwaysMarksCaseCompletedInPostgres()
+    {
+        var clock = new FixedTimeProvider(FixedNowUtc);
+
+        for (var round = 0; round < 5; round++)
+        {
+            var suffix = Guid.NewGuid().ToString("N")[..8];
+            var org = new ClientOrganisation
+            {
+                Id = Guid.NewGuid(),
+                Name = $"PG Concurrent Close Org {suffix}",
+                Category = "Enterprise",
+                ContactName = "Close Contact",
+                ContactEmail = $"close-{suffix}@pgtest.local"
+            };
+            var template = new ChecklistTemplate
+            {
+                Id = Guid.NewGuid(),
+                Name = $"PG Concurrent Close Template {suffix}",
+                Version = "v1"
+            };
+            var clientType = new ClientType
+            {
+                Id = Guid.NewGuid(),
+                Name = $"PG Close Type {suffix}",
+                DefaultChecklistTemplateId = template.Id
+            };
+            var tmplItemA = new ChecklistItem
+            {
+                Id = Guid.NewGuid(),
+                ChecklistTemplateId = template.Id,
+                DocumentName = "Signed MSA",
+                IsRequired = true,
+                OrderIndex = 1
+            };
+            var tmplItemB = new ChecklistItem
+            {
+                Id = Guid.NewGuid(),
+                ChecklistTemplateId = template.Id,
+                DocumentName = "Certificate of Incorporation",
+                IsRequired = true,
+                OrderIndex = 2
+            };
+            var clientUser = new User
+            {
+                Id = Guid.NewGuid(),
+                FullName = $"Client {suffix}",
+                Email = $"c-{suffix}@pgtest.local",
+                Role = AppRoles.Client,
+                ClientOrganisationId = org.Id,
+                IsActive = true
+            };
+            var managerUser = new User
+            {
+                Id = Guid.NewGuid(),
+                FullName = $"Manager {suffix}",
+                Email = $"m-{suffix}@pgtest.local",
+                Role = AppRoles.OnboardingManager,
+                IsActive = true
+            };
+            var reviewerA = new User
+            {
+                Id = Guid.NewGuid(),
+                FullName = $"Reviewer A {suffix}",
+                Email = $"ra-{suffix}@pgtest.local",
+                Role = AppRoles.Reviewer,
+                IsActive = true
+            };
+            var reviewerB = new User
+            {
+                Id = Guid.NewGuid(),
+                FullName = $"Reviewer B {suffix}",
+                Email = $"rb-{suffix}@pgtest.local",
+                Role = AppRoles.Reviewer,
+                IsActive = true
+            };
+
+            var caseId = Guid.NewGuid();
+            var itemA = new OnboardingCaseItem
+            {
+                Id = Guid.NewGuid(),
+                OnboardingCaseId = caseId,
+                ChecklistItemId = tmplItemA.Id,
+                DocumentName = tmplItemA.DocumentName,
+                IsRequired = true,
+                OrderIndex = 1,
+                Status = OnboardingItemStatuses.InReview,
+                AssignedReviewerId = reviewerA.Id,
+                ReviewerName = reviewerA.FullName,
+                DueDate = FixedNowUtc.UtcDateTime.Date.AddDays(5)
+            };
+            var itemB = new OnboardingCaseItem
+            {
+                Id = Guid.NewGuid(),
+                OnboardingCaseId = caseId,
+                ChecklistItemId = tmplItemB.Id,
+                DocumentName = tmplItemB.DocumentName,
+                IsRequired = true,
+                OrderIndex = 2,
+                Status = OnboardingItemStatuses.InReview,
+                AssignedReviewerId = reviewerB.Id,
+                ReviewerName = reviewerB.FullName,
+                DueDate = FixedNowUtc.UtcDateTime.Date.AddDays(5)
+            };
+            var onboardingCase = new OnboardingCase
+            {
+                Id = caseId,
+                ReferenceCode = $"PGC-{suffix}",
+                ClientOrganisationId = org.Id,
+                ClientTypeId = clientType.Id,
+                OwnerUserId = managerUser.Id,
+                TargetCompletionDate = FixedNowUtc.UtcDateTime.Date.AddDays(10),
+                Status = "In review",
+                Items = new List<OnboardingCaseItem> { itemA, itemB }
+            };
+
+            _createdOrgIds.Add(org.Id);
+            _createdTemplateIds.Add(template.Id);
+            _createdClientTypeIds.Add(clientType.Id);
+            _createdUserIds.AddRange([clientUser.Id, managerUser.Id, reviewerA.Id, reviewerB.Id]);
+            _createdCaseIds.Add(caseId);
+
+            await using (var seedDb = CreateDbContext())
+            {
+                seedDb.ClientOrganisations.Add(org);
+                seedDb.ChecklistTemplates.Add(template);
+                seedDb.ClientTypes.Add(clientType);
+                seedDb.ChecklistItems.AddRange(tmplItemA, tmplItemB);
+                seedDb.Users.AddRange(clientUser, managerUser, reviewerA, reviewerB);
+                seedDb.OnboardingCases.Add(onboardingCase);
+                await seedDb.SaveChangesAsync();
+            }
+
+            Guid stepAId;
+            Guid stepBId;
+            await using (var routeDb = CreateDbContext())
+            {
+                var routing = new ApprovalRoutingService(routeDb, timeProvider: clock);
+                var rA = await routing.RouteDocumentToReviewerAsync(new RouteDocumentCommand(
+                    CaseId: caseId,
+                    ChecklistItemId: itemA.Id,
+                    DocumentId: Guid.NewGuid(),
+                    DocumentVersionId: Guid.NewGuid(),
+                    DocumentVersionNumber: 1,
+                    ActorId: clientUser.Id,
+                    ActorName: clientUser.FullName,
+                    ActorRole: AppRoles.Client));
+                var rB = await routing.RouteDocumentToReviewerAsync(new RouteDocumentCommand(
+                    CaseId: caseId,
+                    ChecklistItemId: itemB.Id,
+                    DocumentId: Guid.NewGuid(),
+                    DocumentVersionId: Guid.NewGuid(),
+                    DocumentVersionNumber: 1,
+                    ActorId: clientUser.Id,
+                    ActorName: clientUser.FullName,
+                    ActorRole: AppRoles.Client));
+                Assert.True(rA.Routed);
+                Assert.True(rB.Routed);
+                stepAId = rA.ApprovalStep!.Id;
+                stepBId = rB.ApprovalStep!.Id;
+            }
+
+            var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var approveATask = Task.Run(async () =>
+            {
+                await using var db = CreateDbContext();
+                var svc = new ApprovalService(db, clock);
+                await barrier.Task;
+                return await svc.ApproveStepAsync(new ApproveStepCommand(
+                    ApprovalStepId: stepAId,
+                    ReviewerUserId: reviewerA.Id,
+                    ActorName: reviewerA.FullName,
+                    ActorEmail: reviewerA.Email,
+                    ActorRole: AppRoles.Reviewer));
+            });
+
+            var approveBTask = Task.Run(async () =>
+            {
+                await using var db = CreateDbContext();
+                var svc = new ApprovalService(db, clock);
+                await barrier.Task;
+                return await svc.ApproveStepAsync(new ApproveStepCommand(
+                    ApprovalStepId: stepBId,
+                    ReviewerUserId: reviewerB.Id,
+                    ActorName: reviewerB.FullName,
+                    ActorEmail: reviewerB.Email,
+                    ActorRole: AppRoles.Reviewer));
+            });
+
+            barrier.SetResult();
+            var resA = await approveATask;
+            var resB = await approveBTask;
+
+            Assert.Equal(ApproveStepOutcome.Approved, resA.Outcome);
+            Assert.Equal(ApproveStepOutcome.Approved, resB.Outcome);
+            Assert.True(resA.Response!.IsFinalApproval);
+            Assert.True(resB.Response!.IsFinalApproval);
+
+            // Exactly one of the two serialized transactions must observe both required items approved and mark the case complete.
+            Assert.True(resA.Response.CaseCompleted ^ resB.Response.CaseCompleted,
+                $"Expected exactly one transaction to complete the case on round {round}, got A={resA.Response.CaseCompleted}, B={resB.Response.CaseCompleted}");
+
+            await using var verifyDb = CreateDbContext();
+            var persistedCase = await verifyDb.OnboardingCases
+                .AsNoTracking()
+                .Include(c => c.Items)
+                .SingleAsync(c => c.Id == caseId);
+
+            Assert.Equal("Completed", persistedCase.Status);
+            Assert.All(persistedCase.Items, i => Assert.Equal(OnboardingItemStatuses.Approved, i.Status));
+        }
+    }
+
+    [PostgresFact]
+    public async Task UpgradePathMigration_BackfillsExistingInProgressReviews_AndProtectsAgainstPostMigrationTemplateEdits()
+    {
+        var clock = new FixedTimeProvider(FixedNowUtc);
+        var baseBuilder = new NpgsqlConnectionStringBuilder(_connectionString!);
+        var tempDbName = $"onboardflow_upg_{Guid.NewGuid():N}"[..32];
+
+        var adminBuilder = new NpgsqlConnectionStringBuilder(baseBuilder.ConnectionString)
+        {
+            Database = "postgres"
+        };
+        var tempBuilder = new NpgsqlConnectionStringBuilder(baseBuilder.ConnectionString)
+        {
+            Database = tempDbName
+        };
+
+        await using (var adminConn = new NpgsqlConnection(adminBuilder.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await using var createCmd = adminConn.CreateCommand();
+            createCmd.CommandText = $@"CREATE DATABASE ""{tempDbName}""";
+            await createCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            var tempOptions = new DbContextOptionsBuilder<AppDbContext>()
+                .UseNpgsql(tempBuilder.ConnectionString)
+                .Options;
+
+            // 1. Migrate temp database ONLY up to the pre-snapshot migration (20261209120316_AddSequentialApprovalWorkflow).
+            await using (var preDb = new AppDbContext(tempOptions))
+            {
+                var migrator = preDb.Database.GetService<IMigrator>();
+                await migrator.MigrateAsync("20261209120316_AddSequentialApprovalWorkflow");
+            }
+
+            // 2. Seed two in-progress reviews BEFORE the snapshot migration runs:
+            //    - multiStepItem: 3-step template configured; Step 1 is Pending.
+            //    - legacyItem: NO template steps configured; single-step legacy ApprovalStep is Pending.
+            var orgId = Guid.NewGuid();
+            var templateId = Guid.NewGuid();
+            var clientTypeId = Guid.NewGuid();
+            var multiTemplateItemId = Guid.NewGuid();
+            var legacyTemplateItemId = Guid.NewGuid();
+            var managerId = Guid.NewGuid();
+            var r1Id = Guid.NewGuid();
+            var r2Id = Guid.NewGuid();
+            var r3Id = Guid.NewGuid();
+            var caseId = Guid.NewGuid();
+            var multiCaseItemId = Guid.NewGuid();
+            var legacyCaseItemId = Guid.NewGuid();
+            var multiDocId = Guid.NewGuid();
+            var multiVersionId = Guid.NewGuid();
+            var multiStep1Id = Guid.NewGuid();
+            var legacyStep1Id = Guid.NewGuid();
+            var now = FixedNowUtc.UtcDateTime;
+
+            await using (var conn = new NpgsqlConnection(tempBuilder.ConnectionString))
+            {
+                await conn.OpenAsync();
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+                    INSERT INTO ""ClientOrganisations"" (""Id"", ""Name"", ""Category"", ""ContactName"", ""ContactEmail"", ""CreatedAtUtc"")
+                    VALUES (@orgId, 'Upgrade Org', 'Enterprise', 'Owner', 'owner@upg.local', @now);
+
+                    INSERT INTO ""ChecklistTemplates"" (""Id"", ""Name"", ""Version"", ""CreatedBy"", ""RequiredCount"", ""OptionalCount"", ""CreatedAtUtc"")
+                    VALUES (@templateId, 'Upgrade Template', 'v1', 'System administrator', 2, 0, @now);
+
+                    INSERT INTO ""ClientTypes"" (""Id"", ""Name"", ""Description"", ""CreatedBy"", ""DefaultChecklistTemplateId"", ""CreatedAtUtc"")
+                    VALUES (@clientTypeId, 'Upgrade Enterprise', 'Upgrade test type', 'System administrator', @templateId, @now);
+
+                    INSERT INTO ""ChecklistItems"" (""Id"", ""ChecklistTemplateId"", ""DocumentName"", ""IsRequired"", ""OrderIndex"", ""CreatedBy"", ""CreatedAtUtc"")
+                    VALUES
+                        (@multiTemplateItemId, @templateId, 'Master Agreement', TRUE, 1, 'System administrator', @now),
+                        (@legacyTemplateItemId, @templateId, 'Legacy NDA', TRUE, 2, 'System administrator', @now);
+
+                    INSERT INTO ""Users"" (""Id"", ""FullName"", ""Email"", ""PasswordHash"", ""Role"", ""IsActive"", ""CreatedAtUtc"")
+                    VALUES
+                        (@managerId, 'Upgrade Manager', 'mgr@upg.local', 'hash', 'OnboardingManager', TRUE, @now),
+                        (@r1Id, 'Legal Reviewer', 'r1@upg.local', 'hash', 'Reviewer', TRUE, @now),
+                        (@r2Id, 'Finance Reviewer', 'r2@upg.local', 'hash', 'Reviewer', TRUE, @now),
+                        (@r3Id, 'Final Reviewer', 'r3@upg.local', 'hash', 'Reviewer', TRUE, @now);
+
+                    INSERT INTO ""ChecklistItemApprovalSteps"" (""Id"", ""ChecklistItemId"", ""SequenceOrder"", ""StepName"", ""ReviewerId"", ""DueInDays"", ""CreatedAtUtc"")
+                    VALUES
+                        (gen_random_uuid(), @multiTemplateItemId, 1, 'Legal review', @r1Id, 2, @now),
+                        (gen_random_uuid(), @multiTemplateItemId, 2, 'Finance review', @r2Id, 3, @now),
+                        (gen_random_uuid(), @multiTemplateItemId, 3, 'Final approval', @r3Id, 1, @now);
+
+                    INSERT INTO ""OnboardingCases"" (""Id"", ""ReferenceCode"", ""ClientOrganisationId"", ""ClientTypeId"", ""OwnerUserId"", ""TargetCompletionDate"", ""Status"", ""CreatedBy"", ""CreatedAtUtc"")
+                    VALUES (@caseId, 'UPG-001', @orgId, @clientTypeId, @managerId, @now, 'In review', 'Upgrade Manager', @now);
+
+                    INSERT INTO ""OnboardingCaseItems"" (""Id"", ""OnboardingCaseId"", ""ChecklistItemId"", ""DocumentName"", ""IsRequired"", ""OrderIndex"", ""Status"", ""AssignedReviewerId"", ""ReviewerName"", ""CreatedAtUtc"")
+                    VALUES
+                        (@multiCaseItemId, @caseId, @multiTemplateItemId, 'Master Agreement', TRUE, 1, 'In review', @r1Id, 'Legal Reviewer', @now),
+                        (@legacyCaseItemId, @caseId, @legacyTemplateItemId, 'Legacy NDA', TRUE, 2, 'In review', @r1Id, 'Legal Reviewer', @now);
+
+                    INSERT INTO ""ApprovalSteps"" (""Id"", ""CaseChecklistItemId"", ""OnboardingCaseId"", ""DocumentId"", ""DocumentVersionId"", ""DocumentVersionNumber"", ""ReviewerId"", ""SequenceOrder"", ""TotalSteps"", ""StepName"", ""Status"", ""RowVersion"", ""CreatedAtUtc"", ""UpdatedAtUtc"")
+                    VALUES
+                        (@multiStep1Id, @multiCaseItemId, @caseId, @multiDocId, @multiVersionId, 1, @r1Id, 1, 3, 'Legal review', 'Pending', gen_random_uuid(), @now, @now),
+                        (@legacyStep1Id, @legacyCaseItemId, @caseId, NULL, NULL, 1, @r1Id, 1, 1, '', 'Pending', gen_random_uuid(), @now, @now);
+                ";
+                cmd.Parameters.AddWithValue("orgId", orgId);
+                cmd.Parameters.AddWithValue("templateId", templateId);
+                cmd.Parameters.AddWithValue("clientTypeId", clientTypeId);
+                cmd.Parameters.AddWithValue("multiTemplateItemId", multiTemplateItemId);
+                cmd.Parameters.AddWithValue("legacyTemplateItemId", legacyTemplateItemId);
+                cmd.Parameters.AddWithValue("managerId", managerId);
+                cmd.Parameters.AddWithValue("r1Id", r1Id);
+                cmd.Parameters.AddWithValue("r2Id", r2Id);
+                cmd.Parameters.AddWithValue("r3Id", r3Id);
+                cmd.Parameters.AddWithValue("caseId", caseId);
+                cmd.Parameters.AddWithValue("multiCaseItemId", multiCaseItemId);
+                cmd.Parameters.AddWithValue("legacyCaseItemId", legacyCaseItemId);
+                cmd.Parameters.AddWithValue("multiDocId", multiDocId);
+                cmd.Parameters.AddWithValue("multiVersionId", multiVersionId);
+                cmd.Parameters.AddWithValue("multiStep1Id", multiStep1Id);
+                cmd.Parameters.AddWithValue("legacyStep1Id", legacyStep1Id);
+                cmd.Parameters.AddWithValue("now", now);
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            // 3. Upgrade temp database to latest migration (runs AddApprovalWorkflowRunsAndSnapshots backfill).
+            await using (var postDb = new AppDbContext(tempOptions))
+            {
+                await postDb.Database.MigrateAsync();
+            }
+
+            // 4. Edit live templates AFTER migration:
+            //    - Shorten multi-step template from 3 steps down to 1 step and rename Step 1.
+            //    - Add a brand-new 2-step template to the legacy single-step item.
+            await using (var editDb = new AppDbContext(tempOptions))
+            {
+                await editDb.ChecklistItemApprovalSteps
+                    .Where(s => s.ChecklistItemId == multiTemplateItemId && s.SequenceOrder > 1)
+                    .ExecuteDeleteAsync();
+
+                await editDb.ChecklistItemApprovalSteps
+                    .Where(s => s.ChecklistItemId == multiTemplateItemId && s.SequenceOrder == 1)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.StepName, "Shortened single check"));
+
+                editDb.ChecklistItemApprovalSteps.AddRange(
+                    new ChecklistItemApprovalStep
+                    {
+                        Id = Guid.NewGuid(),
+                        ChecklistItemId = legacyTemplateItemId,
+                        SequenceOrder = 1,
+                        StepName = "New Legal",
+                        ReviewerId = r1Id,
+                        DueInDays = 2
+                    },
+                    new ChecklistItemApprovalStep
+                    {
+                        Id = Guid.NewGuid(),
+                        ChecklistItemId = legacyTemplateItemId,
+                        SequenceOrder = 2,
+                        StepName = "New Finance",
+                        ReviewerId = r2Id,
+                        DueInDays = 2
+                    });
+                await editDb.SaveChangesAsync();
+            }
+
+            // 5. Verify both migrated in-progress reviews remain pinned to their pre-migration workflow!
+            await using (var verifyDb = new AppDbContext(tempOptions))
+            {
+                var multiStep = await verifyDb.ApprovalSteps.AsNoTracking().SingleAsync(s => s.Id == multiStep1Id);
+                var legacyStep = await verifyDb.ApprovalSteps.AsNoTracking().SingleAsync(s => s.Id == legacyStep1Id);
+                Assert.NotNull(multiStep.ApprovalWorkflowRunId);
+                Assert.NotNull(legacyStep.ApprovalWorkflowRunId);
+
+                var multiRunSteps = await verifyDb.ApprovalWorkflowRunSteps
+                    .AsNoTracking()
+                    .Where(rs => rs.ApprovalWorkflowRunId == multiStep.ApprovalWorkflowRunId)
+                    .OrderBy(rs => rs.SequenceOrder)
+                    .ToListAsync();
+                Assert.Equal(3, multiRunSteps.Count);
+
+                var legacyRunSteps = await verifyDb.ApprovalWorkflowRunSteps
+                    .AsNoTracking()
+                    .Where(rs => rs.ApprovalWorkflowRunId == legacyStep.ApprovalWorkflowRunId)
+                    .ToListAsync();
+                Assert.Single(legacyRunSteps);
+
+                // Queue hints for pre-existing 3-step review still show Step 1 of 3 with NextStepName = "Finance review".
+                var queueService = new ReviewerQueueService(verifyDb, timeProvider: clock);
+                var multiDetail = await queueService.GetMyQueueItemDetailAsync(r1Id, multiStep1Id);
+                Assert.Equal(ReviewTaskAccessOutcome.Found, multiDetail.Outcome);
+                Assert.Equal(1, multiDetail.Task!.StepNumber);
+                Assert.Equal(3, multiDetail.Task.TotalSteps);
+                Assert.Equal("Legal review", multiDetail.Task.StepName);
+                Assert.Equal("Finance review", multiDetail.Task.NextStepName);
+
+                // Queue hints for pre-existing legacy 1-step review still show Step 1 of 1 with no next step.
+                var legacyDetail = await queueService.GetMyQueueItemDetailAsync(r1Id, legacyStep1Id);
+                Assert.Equal(ReviewTaskAccessOutcome.Found, legacyDetail.Outcome);
+                Assert.Equal(1, legacyDetail.Task!.StepNumber);
+                Assert.Equal(1, legacyDetail.Task.TotalSteps);
+                Assert.Null(legacyDetail.Task.NextStepName);
+            }
+
+            // Approving migrated multi-step Step 1 must promote to Step 2 ("Finance review") -> Step 3 ("Final approval") -> finalize.
+            Guid multiStep2Id;
+            await using (var db = new AppDbContext(tempOptions))
+            {
+                var r1 = await new ApprovalService(db, clock).ApproveStepAsync(new ApproveStepCommand(
+                    ApprovalStepId: multiStep1Id,
+                    ReviewerUserId: r1Id,
+                    ActorName: "Legal Reviewer",
+                    ActorRole: AppRoles.Reviewer));
+                Assert.Equal(ApproveStepOutcome.Approved, r1.Outcome);
+                Assert.False(r1.Response!.IsFinalApproval);
+                Assert.NotNull(r1.Response.NextStep);
+                Assert.Equal(2, r1.Response.NextStep!.StepNumber);
+                Assert.Equal(3, r1.Response.NextStep.TotalSteps);
+                Assert.Equal("Finance review", r1.Response.NextStep.StepName);
+                Assert.Equal(r2Id, r1.Response.NextStep.ReviewerId);
+                multiStep2Id = r1.Response.NextStep.ApprovalStepId;
+            }
+
+            Guid multiStep3Id;
+            await using (var db = new AppDbContext(tempOptions))
+            {
+                var r2 = await new ApprovalService(db, clock).ApproveStepAsync(new ApproveStepCommand(
+                    ApprovalStepId: multiStep2Id,
+                    ReviewerUserId: r2Id,
+                    ActorName: "Finance Reviewer",
+                    ActorRole: AppRoles.Reviewer));
+                Assert.Equal(ApproveStepOutcome.Approved, r2.Outcome);
+                Assert.False(r2.Response!.IsFinalApproval);
+                Assert.NotNull(r2.Response.NextStep);
+                Assert.Equal(3, r2.Response.NextStep!.StepNumber);
+                Assert.Equal("Final approval", r2.Response.NextStep.StepName);
+                Assert.Equal(r3Id, r2.Response.NextStep.ReviewerId);
+                multiStep3Id = r2.Response.NextStep.ApprovalStepId;
+            }
+
+            await using (var db = new AppDbContext(tempOptions))
+            {
+                var r3 = await new ApprovalService(db, clock).ApproveStepAsync(new ApproveStepCommand(
+                    ApprovalStepId: multiStep3Id,
+                    ReviewerUserId: r3Id,
+                    ActorName: "Final Reviewer",
+                    ActorRole: AppRoles.Reviewer));
+                Assert.Equal(ApproveStepOutcome.Approved, r3.Outcome);
+                Assert.True(r3.Response!.IsFinalApproval);
+                Assert.Equal(OnboardingItemStatuses.Approved, r3.Response.ItemStatus);
+            }
+
+            // Approving migrated legacy 1-step review must finalize immediately despite the post-migration 2-step template!
+            await using (var db = new AppDbContext(tempOptions))
+            {
+                var leg = await new ApprovalService(db, clock).ApproveStepAsync(new ApproveStepCommand(
+                    ApprovalStepId: legacyStep1Id,
+                    ReviewerUserId: r1Id,
+                    ActorName: "Legal Reviewer",
+                    ActorRole: AppRoles.Reviewer));
+                Assert.Equal(ApproveStepOutcome.Approved, leg.Outcome);
+                Assert.True(leg.Response!.IsFinalApproval);
+                Assert.Equal(OnboardingItemStatuses.Approved, leg.Response.ItemStatus);
+                Assert.True(leg.Response.CaseCompleted);
+            }
+        }
+        finally
+        {
+            NpgsqlConnection.ClearAllPools();
+            await using var adminConn = new NpgsqlConnection(adminBuilder.ConnectionString);
+            await adminConn.OpenAsync();
+            await using var terminateCmd = adminConn.CreateCommand();
+            terminateCmd.CommandText = @"
+                SELECT pg_terminate_backend(pid)
+                FROM pg_stat_activity
+                WHERE datname = @dbName AND pid <> pg_backend_pid();";
+            terminateCmd.Parameters.AddWithValue("dbName", tempDbName);
+            await terminateCmd.ExecuteNonQueryAsync();
+
+            await using var dropCmd = adminConn.CreateCommand();
+            dropCmd.CommandText = $@"DROP DATABASE IF EXISTS ""{tempDbName}""";
+            await dropCmd.ExecuteNonQueryAsync();
         }
     }
 }

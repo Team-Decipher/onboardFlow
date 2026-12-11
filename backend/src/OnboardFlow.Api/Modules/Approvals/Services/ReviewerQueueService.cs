@@ -141,7 +141,7 @@ public sealed class ReviewerQueueService : IReviewerQueueService
             .Select(s => new { s.Id, s.SequenceOrder, s.StepName })
             .ToListAsync(ct);
 
-        var (resolvedStages, _) = await ApprovalSequenceResolver.ResolvePinnedOrConfiguredSequenceAsync(
+        var (resolvedStages, _) = await ApprovalSequenceResolver.ResolvePinnedSequenceAsync(
             _context,
             step,
             ct);

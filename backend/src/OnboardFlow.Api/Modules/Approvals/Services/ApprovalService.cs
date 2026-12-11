@@ -118,6 +118,7 @@ public sealed class ApprovalService : IApprovalService
         var stepLock = ApprovalStepLocks.GetLock(command.ApprovalStepId);
         await stepLock.WaitAsync(ct);
 
+        SemaphoreSlim? caseLock = null;
         try
         {
             var step = await LoadStepForDecisionAsync(command.ApprovalStepId, ct);
@@ -128,9 +129,13 @@ public sealed class ApprovalService : IApprovalService
                 return validationFailure;
             }
 
+            // Serialize per-case completion checks in InMemory mode after acquiring stepLock.
+            caseLock = ApprovalStepLocks.GetCaseLock(step!.OnboardingCaseId);
+            await caseLock.WaitAsync(ct);
+
             var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
 
-            step!.Status = ApprovalStepStatus.Approved;
+            step.Status = ApprovalStepStatus.Approved;
             step.ApprovedByUserId = command.ReviewerUserId;
             step.ReviewedAtUtc = utcNow;
             step.UpdatedAtUtc = utcNow;
@@ -150,6 +155,7 @@ public sealed class ApprovalService : IApprovalService
         }
         finally
         {
+            caseLock?.Release();
             stepLock.Release();
         }
     }
@@ -214,7 +220,7 @@ public sealed class ApprovalService : IApprovalService
             DecidedAtUtc = utcNow
         });
 
-        var (resolvedStages, isFromPinnedRun) = await ApprovalSequenceResolver.ResolvePinnedOrConfiguredSequenceAsync(
+        var (resolvedStages, isFromPinnedRun) = await ApprovalSequenceResolver.ResolvePinnedSequenceAsync(
             _context,
             step,
             ct);
@@ -368,34 +374,78 @@ public sealed class ApprovalService : IApprovalService
                 });
         }
 
-        // Final approval
-        if (step.CaseChecklistItem is not null)
-        {
-            step.CaseChecklistItem.Status = OnboardingItemStatuses.Approved;
-            step.CaseChecklistItem.UpdatedAtUtc = utcNow;
-        }
+        // Final approval — serialize per-case completion checks so concurrent final approvals
+        // on different required documents cannot both observe the other as still pending.
+        int completionPercentage;
+        bool caseCompleted;
 
-        var caseItems = step.OnboardingCase?.Items;
-        if (caseItems is null || caseItems.Count == 0)
+        if (_context.Database.IsRelational())
         {
-            caseItems = await _context.OnboardingCaseItems
+            if (_context.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                await _context.Database.ExecuteSqlInterpolatedAsync(
+                    $@"SELECT ""Id"" FROM ""OnboardingCases"" WHERE ""Id"" = {step.OnboardingCaseId} FOR UPDATE",
+                    ct);
+            }
+
+            await _context.OnboardingCaseItems
+                .Where(i => i.Id == step.CaseChecklistItemId)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(i => i.Status, OnboardingItemStatuses.Approved)
+                    .SetProperty(i => i.UpdatedAtUtc, utcNow), ct);
+
+            var freshItems = await _context.OnboardingCaseItems
+                .AsNoTracking()
                 .Where(i => i.OnboardingCaseId == step.OnboardingCaseId)
+                .Select(i => new { i.Id, i.IsRequired, i.Status })
                 .ToListAsync(ct);
+
+            var requiredItems = freshItems.Where(i => i.IsRequired).ToList();
+            var approvedRequired = requiredItems.Count(i =>
+                i.Id == step.CaseChecklistItemId ||
+                string.Equals(i.Status, OnboardingItemStatuses.Approved, StringComparison.OrdinalIgnoreCase));
+            completionPercentage = requiredItems.Count == 0
+                ? 100
+                : (int)Math.Round(approvedRequired * 100.0 / requiredItems.Count);
+            caseCompleted = requiredItems.Count > 0 && approvedRequired == requiredItems.Count;
+
+            if (caseCompleted)
+            {
+                await _context.OnboardingCases
+                    .Where(c => c.Id == step.OnboardingCaseId)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(c => c.Status, "Completed")
+                        .SetProperty(c => c.UpdatedAtUtc, utcNow), ct);
+            }
         }
-
-        var requiredItems = caseItems.Where(i => i.IsRequired).ToList();
-        var approvedRequired = requiredItems.Count(i =>
-            i.Id == step.CaseChecklistItemId ||
-            string.Equals(i.Status, OnboardingItemStatuses.Approved, StringComparison.OrdinalIgnoreCase));
-        var completionPercentage = requiredItems.Count == 0
-            ? 100
-            : (int)Math.Round(approvedRequired * 100.0 / requiredItems.Count);
-        var caseCompleted = requiredItems.Count > 0 && approvedRequired == requiredItems.Count;
-
-        if (caseCompleted && step.OnboardingCase is not null)
+        else
         {
-            step.OnboardingCase.Status = "Completed";
-            step.OnboardingCase.UpdatedAtUtc = utcNow;
+            if (step.CaseChecklistItem is not null)
+            {
+                step.CaseChecklistItem.Status = OnboardingItemStatuses.Approved;
+                step.CaseChecklistItem.UpdatedAtUtc = utcNow;
+            }
+
+            var freshItems = await _context.OnboardingCaseItems
+                .AsNoTracking()
+                .Where(i => i.OnboardingCaseId == step.OnboardingCaseId)
+                .Select(i => new { i.Id, i.IsRequired, i.Status })
+                .ToListAsync(ct);
+
+            var requiredItems = freshItems.Where(i => i.IsRequired).ToList();
+            var approvedRequired = requiredItems.Count(i =>
+                i.Id == step.CaseChecklistItemId ||
+                string.Equals(i.Status, OnboardingItemStatuses.Approved, StringComparison.OrdinalIgnoreCase));
+            completionPercentage = requiredItems.Count == 0
+                ? 100
+                : (int)Math.Round(approvedRequired * 100.0 / requiredItems.Count);
+            caseCompleted = requiredItems.Count > 0 && approvedRequired == requiredItems.Count;
+
+            if (caseCompleted && step.OnboardingCase is not null)
+            {
+                step.OnboardingCase.Status = "Completed";
+                step.OnboardingCase.UpdatedAtUtc = utcNow;
+            }
         }
 
         var isSequentialFlow = resolvedStages.Count > 1

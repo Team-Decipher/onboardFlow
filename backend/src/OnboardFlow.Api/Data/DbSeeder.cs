@@ -665,6 +665,7 @@ public static class DbSeeder
 
             var nowUtc = DateTime.UtcNow;
             var todayUtc = nowUtc.Date;
+            var seedRuns = new List<ApprovalWorkflowRun>();
             var seedSteps = new List<ApprovalStep>();
 
             ApprovalStep BuildStep(
@@ -687,14 +688,39 @@ public static class DbSeeder
                     targetItem.DueDate = dueDate;
                 }
 
-                return new ApprovalStep
+                var run = new ApprovalWorkflowRun
                 {
                     Id = Guid.NewGuid(),
                     OnboardingCaseId = targetCase.Id,
                     CaseChecklistItemId = targetItem.Id,
                     DocumentVersionNumber = 1,
+                    TotalSteps = 1,
+                    CreatedAtUtc = createdAtUtc,
+                    SnapshotSteps = new List<ApprovalWorkflowRunStep>
+                    {
+                        new()
+                        {
+                            Id = Guid.NewGuid(),
+                            SequenceOrder = 1,
+                            StepName = string.Empty,
+                            ReviewerId = reviewer.Id,
+                            DueInDays = 0
+                        }
+                    }
+                };
+                run.SnapshotSteps.First().ApprovalWorkflowRunId = run.Id;
+                seedRuns.Add(run);
+
+                return new ApprovalStep
+                {
+                    Id = Guid.NewGuid(),
+                    OnboardingCaseId = targetCase.Id,
+                    CaseChecklistItemId = targetItem.Id,
+                    ApprovalWorkflowRunId = run.Id,
+                    DocumentVersionNumber = 1,
                     ReviewerId = reviewer.Id,
                     SequenceOrder = 1,
+                    TotalSteps = 1,
                     Status = status,
                     DueDate = dueDate,
                     ReviewedAtUtc = reviewedAtUtc,
@@ -782,6 +808,7 @@ public static class DbSeeder
 
             if (seedSteps.Count > 0)
             {
+                context.ApprovalWorkflowRuns.AddRange(seedRuns);
                 context.ApprovalSteps.AddRange(seedSteps);
                 await context.SaveChangesAsync();
             }

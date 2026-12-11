@@ -135,6 +135,173 @@ namespace OnboardFlow.Api.Migrations
                 principalTable: "ApprovalWorkflowRuns",
                 principalColumn: "Id",
                 onDelete: ReferentialAction.SetNull);
+
+            // Backfill immutable ApprovalWorkflowRuns and ApprovalWorkflowRunSteps for all existing ApprovalSteps
+            // so in-progress reviews remain pinned to their pre-deployment workflow even if templates are edited later.
+            migrationBuilder.Sql(@"
+                -- 1a. Backfill workflow runs for existing steps that have a DocumentVersionId
+                INSERT INTO ""ApprovalWorkflowRuns"" (
+                    ""Id"",
+                    ""CaseChecklistItemId"",
+                    ""OnboardingCaseId"",
+                    ""DocumentId"",
+                    ""DocumentVersionId"",
+                    ""DocumentVersionNumber"",
+                    ""TotalSteps"",
+                    ""CreatedAtUtc""
+                )
+                SELECT
+                    gen_random_uuid(),
+                    s.""CaseChecklistItemId"",
+                    (ARRAY_AGG(s.""OnboardingCaseId"" ORDER BY s.""CreatedAtUtc""))[1],
+                    (ARRAY_AGG(s.""DocumentId"" ORDER BY s.""CreatedAtUtc"") FILTER (WHERE s.""DocumentId"" IS NOT NULL))[1],
+                    s.""DocumentVersionId"",
+                    MAX(s.""DocumentVersionNumber""),
+                    GREATEST(1, MAX(s.""TotalSteps""), COUNT(*)::int),
+                    MIN(s.""CreatedAtUtc"")
+                FROM ""ApprovalSteps"" s
+                WHERE s.""ApprovalWorkflowRunId"" IS NULL
+                  AND s.""DocumentVersionId"" IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM ""ApprovalWorkflowRuns"" r
+                      WHERE r.""CaseChecklistItemId"" = s.""CaseChecklistItemId""
+                        AND r.""DocumentVersionId"" = s.""DocumentVersionId""
+                  )
+                GROUP BY s.""CaseChecklistItemId"", s.""DocumentVersionId"";
+
+                -- 1b. Backfill workflow runs for existing steps without a DocumentVersionId
+                INSERT INTO ""ApprovalWorkflowRuns"" (
+                    ""Id"",
+                    ""CaseChecklistItemId"",
+                    ""OnboardingCaseId"",
+                    ""DocumentId"",
+                    ""DocumentVersionId"",
+                    ""DocumentVersionNumber"",
+                    ""TotalSteps"",
+                    ""CreatedAtUtc""
+                )
+                SELECT
+                    gen_random_uuid(),
+                    s.""CaseChecklistItemId"",
+                    (ARRAY_AGG(s.""OnboardingCaseId"" ORDER BY s.""CreatedAtUtc""))[1],
+                    (ARRAY_AGG(s.""DocumentId"" ORDER BY s.""CreatedAtUtc"") FILTER (WHERE s.""DocumentId"" IS NOT NULL))[1],
+                    NULL,
+                    s.""DocumentVersionNumber"",
+                    GREATEST(1, MAX(s.""TotalSteps""), COUNT(*)::int),
+                    MIN(s.""CreatedAtUtc"")
+                FROM ""ApprovalSteps"" s
+                WHERE s.""ApprovalWorkflowRunId"" IS NULL
+                  AND s.""DocumentVersionId"" IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM ""ApprovalWorkflowRuns"" r
+                      WHERE r.""CaseChecklistItemId"" = s.""CaseChecklistItemId""
+                        AND r.""DocumentVersionId"" IS NULL
+                        AND r.""DocumentVersionNumber"" = s.""DocumentVersionNumber""
+                  )
+                GROUP BY s.""CaseChecklistItemId"", s.""DocumentVersionNumber"";
+
+                -- 2. Link existing ApprovalSteps to their backfilled ApprovalWorkflowRun
+                UPDATE ""ApprovalSteps"" s
+                SET ""ApprovalWorkflowRunId"" = r.""Id""
+                FROM ""ApprovalWorkflowRuns"" r
+                WHERE s.""ApprovalWorkflowRunId"" IS NULL
+                  AND r.""CaseChecklistItemId"" = s.""CaseChecklistItemId""
+                  AND (
+                      (s.""DocumentVersionId"" IS NOT NULL AND r.""DocumentVersionId"" = s.""DocumentVersionId"")
+                      OR (s.""DocumentVersionId"" IS NULL AND r.""DocumentVersionId"" IS NULL AND r.""DocumentVersionNumber"" = s.""DocumentVersionNumber"")
+                  );
+
+                -- 3a. Snapshot configured ChecklistItemApprovalSteps (direct ChecklistItemId first, else ClientType default template by DocumentName)
+                WITH resolved_template_item AS (
+                    SELECT
+                        r.""Id"" AS ""RunId"",
+                        COALESCE(
+                            CASE
+                                WHEN EXISTS (
+                                    SELECT 1
+                                    FROM ""ChecklistItemApprovalSteps"" cs
+                                    WHERE cs.""ChecklistItemId"" = oci.""ChecklistItemId""
+                                ) THEN oci.""ChecklistItemId""
+                                ELSE NULL
+                            END,
+                            (
+                                SELECT ci.""Id""
+                                FROM ""OnboardingCases"" oc
+                                INNER JOIN ""ClientTypes"" ct ON ct.""Id"" = oc.""ClientTypeId""
+                                INNER JOIN ""ChecklistItems"" ci ON ci.""ChecklistTemplateId"" = ct.""DefaultChecklistTemplateId""
+                                WHERE oc.""Id"" = r.""OnboardingCaseId""
+                                  AND ct.""DefaultChecklistTemplateId"" IS NOT NULL
+                                  AND LOWER(BTRIM(ci.""DocumentName"")) = LOWER(BTRIM(oci.""DocumentName""))
+                                  AND EXISTS (
+                                      SELECT 1
+                                      FROM ""ChecklistItemApprovalSteps"" cs
+                                      WHERE cs.""ChecklistItemId"" = ci.""Id""
+                                  )
+                                ORDER BY ci.""OrderIndex""
+                                LIMIT 1
+                            )
+                        ) AS ""TemplateChecklistItemId""
+                    FROM ""ApprovalWorkflowRuns"" r
+                    INNER JOIN ""OnboardingCaseItems"" oci ON oci.""Id"" = r.""CaseChecklistItemId""
+                    WHERE NOT EXISTS (
+                        SELECT 1
+                        FROM ""ApprovalWorkflowRunSteps"" rs
+                        WHERE rs.""ApprovalWorkflowRunId"" = r.""Id""
+                    )
+                )
+                INSERT INTO ""ApprovalWorkflowRunSteps"" (
+                    ""Id"",
+                    ""ApprovalWorkflowRunId"",
+                    ""SequenceOrder"",
+                    ""StepName"",
+                    ""ReviewerId"",
+                    ""DueInDays""
+                )
+                SELECT
+                    gen_random_uuid(),
+                    rti.""RunId"",
+                    cs.""SequenceOrder"",
+                    cs.""StepName"",
+                    cs.""ReviewerId"",
+                    CASE WHEN cs.""DueInDays"" > 0 THEN cs.""DueInDays"" ELSE 2 END
+                FROM resolved_template_item rti
+                INNER JOIN ""ChecklistItemApprovalSteps"" cs ON cs.""ChecklistItemId"" = rti.""TemplateChecklistItemId""
+                WHERE rti.""TemplateChecklistItemId"" IS NOT NULL
+                ON CONFLICT (""ApprovalWorkflowRunId"", ""SequenceOrder"") DO NOTHING;
+
+                -- 3b. Snapshot existing runtime ApprovalSteps for legacy/unconfigured runs (and any extra runtime stages)
+                INSERT INTO ""ApprovalWorkflowRunSteps"" (
+                    ""Id"",
+                    ""ApprovalWorkflowRunId"",
+                    ""SequenceOrder"",
+                    ""StepName"",
+                    ""ReviewerId"",
+                    ""DueInDays""
+                )
+                SELECT DISTINCT ON (s.""ApprovalWorkflowRunId"", s.""SequenceOrder"")
+                    gen_random_uuid(),
+                    s.""ApprovalWorkflowRunId"",
+                    CASE WHEN s.""SequenceOrder"" > 0 THEN s.""SequenceOrder"" ELSE 1 END,
+                    COALESCE(s.""StepName"", ''),
+                    s.""ReviewerId"",
+                    0
+                FROM ""ApprovalSteps"" s
+                WHERE s.""ApprovalWorkflowRunId"" IS NOT NULL
+                ORDER BY s.""ApprovalWorkflowRunId"", s.""SequenceOrder"", s.""CreatedAtUtc"" DESC
+                ON CONFLICT (""ApprovalWorkflowRunId"", ""SequenceOrder"") DO NOTHING;
+
+                -- 4. Keep ApprovalWorkflowRuns.TotalSteps aligned with the backfilled snapshot count
+                UPDATE ""ApprovalWorkflowRuns"" r
+                SET ""TotalSteps"" = GREATEST(1, sub.cnt)
+                FROM (
+                    SELECT ""ApprovalWorkflowRunId"", COUNT(*)::int AS cnt
+                    FROM ""ApprovalWorkflowRunSteps""
+                    GROUP BY ""ApprovalWorkflowRunId""
+                ) sub
+                WHERE r.""Id"" = sub.""ApprovalWorkflowRunId"";
+            ");
         }
 
         /// <inheritdoc />

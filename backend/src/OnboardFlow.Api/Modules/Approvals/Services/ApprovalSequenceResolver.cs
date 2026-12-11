@@ -98,11 +98,12 @@ internal static class ApprovalSequenceResolver
     }
 
     /// <summary>
-    /// Resolves the ordered workflow stages for an active runtime approval step.
-    /// Always prefers the pinned <see cref="ApprovalWorkflowRun"/> snapshot captured when review started,
-    /// falling back to the live template sequence only for legacy steps without a workflow run.
+    /// Resolves the ordered workflow stages for an active runtime approval step strictly from its
+    /// pinned <see cref="ApprovalWorkflowRun"/> snapshot captured when review started (or backfilled
+    /// during migration). Never re-reads live <see cref="ChecklistItemApprovalStep"/> templates so
+    /// template edits cannot alter already-routed document versions.
     /// </summary>
-    public static async Task<(IReadOnlyList<ResolvedWorkflowStage> Stages, bool IsFromPinnedRun)> ResolvePinnedOrConfiguredSequenceAsync(
+    public static async Task<(IReadOnlyList<ResolvedWorkflowStage> Stages, bool IsFromPinnedRun)> ResolvePinnedSequenceAsync(
         AppDbContext context,
         ApprovalStep runtimeStep,
         CancellationToken ct)
@@ -148,19 +149,6 @@ internal static class ApprovalSequenceResolver
             }
         }
 
-        var configured = await ResolveConfiguredSequenceAsync(
-            context,
-            runtimeStep.CaseChecklistItem,
-            runtimeStep.OnboardingCase,
-            ct);
-
-        return (
-            configured.Select(cs => new ResolvedWorkflowStage(
-                cs.SequenceOrder,
-                cs.StepName,
-                cs.ReviewerId,
-                cs.Reviewer,
-                cs.DueInDays)).ToList(),
-            false);
+        return (Array.Empty<ResolvedWorkflowStage>(), false);
     }
 }
