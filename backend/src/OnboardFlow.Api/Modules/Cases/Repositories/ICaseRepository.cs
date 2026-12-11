@@ -16,7 +16,9 @@ public interface ICaseRepository
     Task<OnboardingCase?> GetCaseByIdAsync(Guid id);
     Task<OnboardingCase?> GetCaseByIdOrReferenceAsync(string idOrRef);
     Task<IReadOnlyList<User>> GetCaseOwnersAsync();
+    Task<User?> GetUserByIdAsync(Guid userId);
     Task<IReadOnlyList<ClientType>> GetClientTypesAsync();
     Task<IReadOnlyList<ApprovalStep>> GetApprovalStepsForCaseAsync(Guid caseId);
     Task<IReadOnlyList<AuditEntry>> GetAuditLogsForCaseAsync(Guid caseId, string referenceCode);
+    Task<IReadOnlyList<AuditEntry>> GetClientAuditLogsForCaseAsync(Guid caseId);
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
 
@@ -66,15 +67,13 @@ function formatDisplayDate(dateStr?: string): string {
 }
 
 function YourOnboardingContent() {
+  const searchParams = useSearchParams();
+  const requestedCaseId = searchParams?.get("caseId") ?? null;
+
   const [caseData, setCaseData] = useState<ClientCaseDetail | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<LoadErrorState | null>(null);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
-  const [requestedCaseId] = useState<string | null>(() =>
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("caseId")
-      : null
-  );
 
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -227,6 +226,10 @@ function YourOnboardingContent() {
                 {isForbidden && requestedCaseId && (
                   <Link
                     href="/your-onboarding"
+                    onClick={() => {
+                      setLoading(true);
+                      setError(null);
+                    }}
                     className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition"
                   >
                     Return to my onboarding case
@@ -531,7 +534,21 @@ function YourOnboardingContent() {
 export default function YourOnboardingPage() {
   return (
     <RoleGuard allowedRoles={["Client"]} loginPath="/client/login">
-      <YourOnboardingContent />
+      <Suspense
+        fallback={
+          <WorkspaceLayout breadcrumb="Your Onboarding">
+            <div className="flex-1 bg-[#f4f7f9] min-w-0 p-8 text-slate-800">
+              <div className="max-w-6xl mx-auto space-y-6">
+                <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
+                  Your Onboarding
+                </h1>
+              </div>
+            </div>
+          </WorkspaceLayout>
+        }
+      >
+        <YourOnboardingContent />
+      </Suspense>
     </RoleGuard>
   );
 }

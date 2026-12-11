@@ -12,6 +12,7 @@ public interface ICaseQueryService
     Task<CaseFilterOptionsDto> GetFilterOptionsAsync();
     Task<CaseSummaryDto?> GetCaseSummaryByIdAsync(Guid id);
     Task<CaseDetailDto?> GetCaseDetailByIdAsync(Guid id);
-    Task<CaseDetailDto?> GetCaseDetailByIdOrReferenceAsync(string idOrRef);
+    Task<CaseDetailDto?> GetCaseDetailByIdOrReferenceAsync(string idOrRef, bool isClientView = false);
     Task<CaseDetailDto?> GetMyCaseDetailAsync(Guid clientOrganisationId);
+    Task<Guid?> ResolveCurrentClientOrganisationIdAsync(Guid userId);
 }

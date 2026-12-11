@@ -54,7 +54,7 @@ public class CasesController : ControllerBase
 
     /// <summary>
     /// GET /api/cases/my
-    /// US-61: Retrieves the authenticated Client user's own onboarding case details scoped by clientId/clientOrganisationId claim.
+    /// US-61: Retrieves the authenticated Client user's own onboarding case details scoped by their current DB client organisation.
     /// </summary>
     [HttpGet("my")]
     [Authorize(Roles = AppRoles.Client)]
@@ -63,15 +63,16 @@ public class CasesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<CaseDetailDto>> GetMyCase()
     {
-        if (!TryResolveClientOrganisationId(out var clientOrgId))
+        var clientOrgId = await ResolveCurrentClientOrganisationIdAsync();
+        if (!clientOrgId.HasValue)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
-                message = "Forbidden: Client organisation scope could not be resolved from your token."
+                message = "Forbidden: Current client organisation membership could not be verified."
             });
         }
 
-        var caseDetail = await _queryService.GetMyCaseDetailAsync(clientOrgId);
+        var caseDetail = await _queryService.GetMyCaseDetailAsync(clientOrgId.Value);
         if (caseDetail == null)
         {
             return NotFound(new { message = "No onboarding case was found for your client organisation." });
@@ -82,7 +83,7 @@ public class CasesController : ControllerBase
 
     /// <summary>
     /// GET /api/cases/my/list
-    /// US-61: Retrieves all onboarding case summaries belonging to the authenticated Client user's organisation.
+    /// US-61: Retrieves all onboarding case summaries belonging to the authenticated Client user's current DB organisation.
     /// </summary>
     [HttpGet("my/list")]
     [Authorize(Roles = AppRoles.Client)]
@@ -92,44 +93,49 @@ public class CasesController : ControllerBase
         [FromQuery] string? search = null,
         [FromQuery] string? status = null)
     {
-        if (!TryResolveClientOrganisationId(out var clientOrgId))
+        var clientOrgId = await ResolveCurrentClientOrganisationIdAsync();
+        if (!clientOrgId.HasValue)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
-                message = "Forbidden: Client organisation scope could not be resolved from your token."
+                message = "Forbidden: Current client organisation membership could not be verified."
             });
         }
 
-        var cases = await _queryService.GetMyCasesAsync(clientOrgId, search, status);
+        var cases = await _queryService.GetMyCasesAsync(clientOrgId.Value, search, status);
         return Ok(cases);
     }
 
     /// <summary>
     /// GET /api/cases/{id}
     /// Retrieves full case details by its unique identifier or reference code.
-    /// Authorized for Administrator, Onboarding Manager, Reviewer, and Client (scoped to own clientId) roles.
+    /// Authorized for Administrator, Onboarding Manager, Reviewer, and Client (scoped to current DB client organisation) roles.
     /// </summary>
     [HttpGet("{id}")]
     [Authorize(Roles = $"{AppRoles.Administrator},{AppRoles.OnboardingManager},{AppRoles.Reviewer},{AppRoles.Client}")]
     public async Task<ActionResult<CaseDetailDto>> GetCaseById(string id)
     {
         var isClient = User.IsInRole(AppRoles.Client);
-        Guid clientOrgId = Guid.Empty;
-        if (isClient && !TryResolveClientOrganisationId(out clientOrgId))
+        Guid? clientOrgId = null;
+        if (isClient)
         {
-            return StatusCode(StatusCodes.Status403Forbidden, new
+            clientOrgId = await ResolveCurrentClientOrganisationIdAsync();
+            if (!clientOrgId.HasValue)
             {
-                message = "Forbidden: You are not authorized to view cases outside your own client organisation."
-            });
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = "Forbidden: You are not authorized to view cases outside your own client organisation."
+                });
+            }
         }
 
-        var caseDetail = await _queryService.GetCaseDetailByIdOrReferenceAsync(id);
+        var caseDetail = await _queryService.GetCaseDetailByIdOrReferenceAsync(id, isClientView: isClient);
         if (caseDetail == null)
         {
             return NotFound(new { message = $"Case with ID or Reference '{id}' was not found." });
         }
 
-        if (isClient && caseDetail.ClientOrganisationId != clientOrgId)
+        if (isClient && caseDetail.ClientOrganisationId != clientOrgId!.Value)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
@@ -140,11 +146,17 @@ public class CasesController : ControllerBase
         return Ok(caseDetail);
     }
 
-    private bool TryResolveClientOrganisationId(out Guid clientOrgId)
+    private async Task<Guid?> ResolveCurrentClientOrganisationIdAsync()
     {
-        var raw = User?.FindFirstValue("clientId")
-            ?? User?.FindFirstValue("clientOrganisationId");
+        var rawUserId = User?.FindFirstValue("userId")
+            ?? User?.FindFirstValue("sub")
+            ?? User?.FindFirstValue(ClaimTypes.NameIdentifier);
 
-        return Guid.TryParse(raw, out clientOrgId) && clientOrgId != Guid.Empty;
+        if (!Guid.TryParse(rawUserId, out var userId) || userId == Guid.Empty)
+        {
+            return null;
+        }
+
+        return await _queryService.ResolveCurrentClientOrganisationIdAsync(userId);
     }
 }

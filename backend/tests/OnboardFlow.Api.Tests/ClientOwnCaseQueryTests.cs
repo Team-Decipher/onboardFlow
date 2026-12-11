@@ -15,6 +15,7 @@ using OnboardFlow.Api.Modules.Cases.DTOs;
 using OnboardFlow.Api.Modules.Cases.Repositories;
 using OnboardFlow.Api.Modules.Cases.Services;
 using OnboardFlow.Api.Modules.Checklists.Domain;
+using OnboardFlow.Api.Modules.Documents.Contracts;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 using ClientOrganisation = OnboardFlow.Api.Modules.UsersAndAccess.Domain.ClientOrganisation;
@@ -24,29 +25,68 @@ namespace OnboardFlow.Api.Tests;
 
 public class ClientOwnCaseQueryTests
 {
-    private static (AppDbContext db, CasesController controller) CreateClientController(
-        Guid? clientIdClaim,
-        string claimName = "clientId")
+    private sealed class StubDocumentReader : IDocumentReader
+    {
+        private readonly IReadOnlyList<DocumentMetadataDto> _docs;
+
+        public StubDocumentReader(IReadOnlyList<DocumentMetadataDto> docs)
+        {
+            _docs = docs;
+        }
+
+        public Task<DocumentMetadataDto?> GetDocumentForItemAsync(
+            Guid caseId,
+            Guid checklistItemId,
+            System.Threading.CancellationToken ct = default)
+            => Task.FromResult(_docs.FirstOrDefault(d => d.ChecklistItemId == checklistItemId));
+
+        public Task<IReadOnlyList<DocumentMetadataDto>> GetDocumentsForCaseAsync(
+            Guid caseId,
+            System.Threading.CancellationToken ct = default)
+            => Task.FromResult(_docs);
+
+        public Task<IReadOnlyDictionary<Guid, DocumentMetadataDto>> GetDocumentsByIdsAsync(
+            IEnumerable<Guid> documentIds,
+            System.Threading.CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyDictionary<Guid, DocumentMetadataDto>>(
+                _docs.ToDictionary(d => d.DocumentId));
+
+        public Task<IReadOnlyDictionary<Guid, DocumentMetadataDto>> GetDocumentVersionsByIdsAsync(
+            IEnumerable<Guid> versionIds,
+            System.Threading.CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyDictionary<Guid, DocumentMetadataDto>>(
+                new Dictionary<Guid, DocumentMetadataDto>());
+    }
+
+    private static AppDbContext CreateDb()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
             .Options;
-        var db = new AppDbContext(options);
+        return new AppDbContext(options);
+    }
 
+    private static CasesController CreateClientController(
+        AppDbContext db,
+        Guid userId,
+        Guid? jwtClientIdClaim = null,
+        string claimName = "clientId",
+        IDocumentReader? documentReader = null)
+    {
         var repo = new CaseRepository(db);
-        var service = new CaseQueryService(repo);
+        var service = new CaseQueryService(repo, documentReader);
         var controller = new CasesController(service);
 
         var claims = new List<Claim>
         {
-            new("userId", Guid.NewGuid().ToString()),
+            new("userId", userId.ToString()),
             new(ClaimTypes.Role, AppRoles.Client),
             new("role", AppRoles.Client)
         };
 
-        if (clientIdClaim.HasValue)
+        if (jwtClientIdClaim.HasValue)
         {
-            claims.Add(new Claim(claimName, clientIdClaim.Value.ToString()));
+            claims.Add(new Claim(claimName, jwtClientIdClaim.Value.ToString()));
         }
 
         controller.ControllerContext = new ControllerContext
@@ -57,10 +97,11 @@ public class ClientOwnCaseQueryTests
             }
         };
 
-        return (db, controller);
+        return controller;
     }
 
-    private static async Task<(OnboardingCase clientACase, OnboardingCase clientBCase)> SeedTwoClientCasesAsync(AppDbContext db)
+    private static async Task<(OnboardingCase caseA, OnboardingCase caseB, User clientUserA, Guid approvedItemId, Guid rejectedItemId)>
+        SeedTwoClientCasesAsync(AppDbContext db)
     {
         var template = new ChecklistTemplate { Id = Guid.NewGuid(), Name = "Enterprise onboarding", Version = "v3" };
         var clientType = new ClientType
@@ -88,11 +129,22 @@ public class ClientOwnCaseQueryTests
         var orgA = new ClientOrganisation { Id = Guid.NewGuid(), Name = "Aurelia Manufacturing Ltd" };
         var orgB = new ClientOrganisation { Id = Guid.NewGuid(), Name = "Other Client Corp" };
 
+        var clientUserA = new User
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Jordan Lee",
+            Email = "jordan@aurelia.com",
+            Role = AppRoles.Client,
+            ClientOrganisationId = orgA.Id,
+            IsActive = true
+        };
+
         db.ChecklistTemplates.Add(template);
         db.ClientTypes.Add(clientType);
-        db.Users.AddRange(owner, reviewer);
+        db.Users.AddRange(owner, reviewer, clientUserA);
         db.ClientOrganisations.AddRange(orgA, orgB);
 
+        var approvedItemId = Guid.NewGuid();
         var rejectedItemId = Guid.NewGuid();
         var caseA = new OnboardingCase
         {
@@ -106,7 +158,7 @@ public class ClientOwnCaseQueryTests
             {
                 new()
                 {
-                    Id = Guid.NewGuid(),
+                    Id = approvedItemId,
                     DocumentName = "Company registration",
                     IsRequired = true,
                     OrderIndex = 1,
@@ -155,34 +207,21 @@ public class ClientOwnCaseQueryTests
             CaseChecklistItemId = rejectedItemId,
             ReviewerId = reviewer.Id,
             SequenceOrder = 1,
+            DocumentVersionNumber = 1,
             Status = ApprovalStepStatus.Rejected,
             DecisionComment = "The tax reference is not legible."
         });
 
         await db.SaveChangesAsync();
-        return (caseA, caseB);
+        return (caseA, caseB, clientUserA, approvedItemId, rejectedItemId);
     }
 
     [Fact]
-    public async Task GetMyCase_ReturnsOnlyOwnClientCaseWithStatusAndChecklist_UsingClientIdClaim()
+    public async Task GetMyCase_ReturnsOnlyOwnClientCaseWithStatusAndChecklist_FromDbMembership()
     {
-        var (db, _) = CreateClientController(null);
-        var (caseA, _) = await SeedTwoClientCasesAsync(db);
-
-        // Bind controller to Client A's clientId claim
-        var claims = new List<Claim>
-        {
-            new("userId", Guid.NewGuid().ToString()),
-            new(ClaimTypes.Role, AppRoles.Client),
-            new("clientId", caseA.ClientOrganisationId.ToString())
-        };
-        var controller = new CasesController(new CaseQueryService(new CaseRepository(db)))
-        {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth")) }
-            }
-        };
+        using var db = CreateDb();
+        var (caseA, _, clientUserA, _, _) = await SeedTwoClientCasesAsync(db);
+        var controller = CreateClientController(db, clientUserA.Id, caseA.ClientOrganisationId);
 
         var result = await controller.GetMyCase();
 
@@ -199,22 +238,9 @@ public class ClientOwnCaseQueryTests
     [Fact]
     public async Task GetMyCases_ReturnsOnlyOwnClientCases_ExcludingOtherClients()
     {
-        var (db, _) = CreateClientController(null);
-        var (caseA, _) = await SeedTwoClientCasesAsync(db);
-
-        var claims = new List<Claim>
-        {
-            new("userId", Guid.NewGuid().ToString()),
-            new(ClaimTypes.Role, AppRoles.Client),
-            new("clientOrganisationId", caseA.ClientOrganisationId.ToString())
-        };
-        var controller = new CasesController(new CaseQueryService(new CaseRepository(db)))
-        {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth")) }
-            }
-        };
+        using var db = CreateDb();
+        var (caseA, _, clientUserA, _, _) = await SeedTwoClientCasesAsync(db);
+        var controller = CreateClientController(db, clientUserA.Id, caseA.ClientOrganisationId, "clientOrganisationId");
 
         var result = await controller.GetMyCases();
 
@@ -226,10 +252,15 @@ public class ClientOwnCaseQueryTests
     }
 
     [Fact]
-    public async Task GetMyCase_ReturnsForbidden_WhenClientIdClaimIsMissing()
+    public async Task GetMyCase_ReturnsForbidden_WhenClientHasNoOrganisationInDb()
     {
-        var (db, controller) = CreateClientController(null);
-        await SeedTwoClientCasesAsync(db);
+        using var db = CreateDb();
+        var (_, _, clientUserA, _, _) = await SeedTwoClientCasesAsync(db);
+        clientUserA.ClientOrganisationId = null;
+        await db.SaveChangesAsync();
+
+        // Even if JWT still carries a stale clientId claim, DB membership denies access
+        var controller = CreateClientController(db, clientUserA.Id, Guid.NewGuid());
 
         var result = await controller.GetMyCase();
 
@@ -238,24 +269,37 @@ public class ClientOwnCaseQueryTests
     }
 
     [Fact]
+    public async Task GetCaseById_DeniesStaleJwtOrganisation_AndUpdatesMyCase_WhenClientOrganisationChangesAfterSignIn()
+    {
+        using var db = CreateDb();
+        var (caseA, caseB, clientUserA, _, _) = await SeedTwoClientCasesAsync(db);
+
+        // Token was issued while client belonged to Org A
+        var controller = CreateClientController(db, clientUserA.Id, caseA.ClientOrganisationId);
+
+        // Admin reassigns client user to Org B after sign-in
+        clientUserA.ClientOrganisationId = caseB.ClientOrganisationId;
+        await db.SaveChangesAsync();
+
+        // Requesting Org A's case with the stale JWT must return 403 Forbidden
+        var staleResult = await controller.GetCaseById(caseA.Id.ToString());
+        var forbidden = Assert.IsType<ObjectResult>(staleResult.Result);
+        Assert.Equal(StatusCodes.Status403Forbidden, forbidden.StatusCode);
+
+        // Requesting /api/cases/my resolves the updated DB organisation (Org B)
+        var myResult = await controller.GetMyCase();
+        var ok = Assert.IsType<OkObjectResult>(myResult.Result);
+        var detail = Assert.IsType<CaseDetailDto>(ok.Value);
+        Assert.Equal(caseB.Id, detail.Id);
+        Assert.Equal(caseB.ClientOrganisationId, detail.ClientOrganisationId);
+    }
+
+    [Fact]
     public async Task GetCaseById_ReturnsForbidden_WhenClientRequestsAnotherClientsCase()
     {
-        var (db, _) = CreateClientController(null);
-        var (caseA, caseB) = await SeedTwoClientCasesAsync(db);
-
-        var claims = new List<Claim>
-        {
-            new("userId", Guid.NewGuid().ToString()),
-            new(ClaimTypes.Role, AppRoles.Client),
-            new("clientId", caseA.ClientOrganisationId.ToString())
-        };
-        var controller = new CasesController(new CaseQueryService(new CaseRepository(db)))
-        {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth")) }
-            }
-        };
+        using var db = CreateDb();
+        var (caseA, caseB, clientUserA, _, _) = await SeedTwoClientCasesAsync(db);
+        var controller = CreateClientController(db, clientUserA.Id, caseA.ClientOrganisationId);
 
         var result = await controller.GetCaseById(caseB.Id.ToString());
 
@@ -266,22 +310,9 @@ public class ClientOwnCaseQueryTests
     [Fact]
     public async Task GetCaseById_ReturnsOk_WhenClientRequestsOwnCase()
     {
-        var (db, _) = CreateClientController(null);
-        var (caseA, _) = await SeedTwoClientCasesAsync(db);
-
-        var claims = new List<Claim>
-        {
-            new("userId", Guid.NewGuid().ToString()),
-            new(ClaimTypes.Role, AppRoles.Client),
-            new("clientId", caseA.ClientOrganisationId.ToString())
-        };
-        var controller = new CasesController(new CaseQueryService(new CaseRepository(db)))
-        {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth")) }
-            }
-        };
+        using var db = CreateDb();
+        var (caseA, _, clientUserA, _, _) = await SeedTwoClientCasesAsync(db);
+        var controller = CreateClientController(db, clientUserA.Id, caseA.ClientOrganisationId);
 
         var result = await controller.GetCaseById(caseA.Id.ToString());
 
@@ -289,5 +320,104 @@ public class ClientOwnCaseQueryTests
         var detail = Assert.IsType<CaseDetailDto>(ok.Value);
         Assert.Equal(caseA.Id, detail.Id);
         Assert.Equal("CASE-2026-0142", detail.CaseReference);
+    }
+
+    [Fact]
+    public async Task GetMyCase_ExcludesStaffOnlyAndUnrelatedAuditEntries_AndLimitsFeedbackToCurrentVersionRejection()
+    {
+        using var db = CreateDb();
+        var (caseA, caseB, clientUserA, approvedItemId, rejectedItemId) = await SeedTwoClientCasesAsync(db);
+
+        // Staff-only internal audit entries on Case A
+        db.AuditLogs.AddRange(
+            new AuditEntry
+            {
+                Action = "REVIEWER_REASSIGNED",
+                ActorName = "Maya Chen",
+                RelatedCaseId = caseA.Id,
+                TargetEntity = "ApprovalStep",
+                TargetId = Guid.NewGuid().ToString(),
+                Details = "Internal: reassigned Rowan Ellis to Amara Silva due to PTO",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-5)
+            },
+            new AuditEntry
+            {
+                Action = "Document routed to reviewer",
+                ActorName = "Maya Chen",
+                RelatedCaseId = caseA.Id,
+                TargetEntity = "OnboardingCase",
+                TargetId = caseA.Id.ToString(),
+                Details = "Internal routing note",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-4)
+            },
+            // Unrelated audit entry on Case B whose Details text mentions Case A's ReferenceCode
+            new AuditEntry
+            {
+                Action = "DocumentApproved",
+                ActorName = "Admin",
+                RelatedCaseId = caseB.Id,
+                TargetEntity = "OnboardingCase",
+                TargetId = caseB.Id.ToString(),
+                Details = "Related to CASE-2026-0142 in free text only",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-3)
+            },
+            // Client-visible audit entry on Case A
+            new AuditEntry
+            {
+                Action = "DocumentApproved",
+                ActorName = "Rowan Ellis",
+                RelatedCaseId = caseA.Id,
+                TargetEntity = "OnboardingCase",
+                TargetId = caseA.Id.ToString(),
+                Details = "Internal reviewer note that should not be exposed raw",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-2)
+            }
+        );
+
+        // Current document version for rejectedItemId is v2 (no rejection step on v2 yet, only v1 was rejected)
+        var docReader = new StubDocumentReader(new[]
+        {
+            new DocumentMetadataDto(
+                DocumentId: Guid.NewGuid(),
+                CaseId: caseA.Id,
+                ChecklistItemId: approvedItemId,
+                CurrentVersionNumber: 1,
+                FileName: "company-reg.pdf",
+                ContentType: "application/pdf",
+                SizeBytes: 1024,
+                UploadedAt: DateTime.UtcNow,
+                UploadedBy: clientUserA.Id,
+                CurrentVersionId: Guid.NewGuid()),
+            new DocumentMetadataDto(
+                DocumentId: Guid.NewGuid(),
+                CaseId: caseA.Id,
+                ChecklistItemId: rejectedItemId,
+                CurrentVersionNumber: 2,
+                FileName: "tax-cert-v2.pdf",
+                ContentType: "application/pdf",
+                SizeBytes: 2048,
+                UploadedAt: DateTime.UtcNow,
+                UploadedBy: clientUserA.Id,
+                CurrentVersionId: Guid.NewGuid())
+        });
+
+        await db.SaveChangesAsync();
+
+        var controller = CreateClientController(db, clientUserA.Id, caseA.ClientOrganisationId, documentReader: docReader);
+        var result = await controller.GetMyCase();
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var detail = Assert.IsType<CaseDetailDto>(ok.Value);
+
+        // Only the client-visible event directly linked to Case A is returned, with sanitized description
+        Assert.Single(detail.TimelineEvents);
+        Assert.Equal("Document approved", detail.TimelineEvents[0].Title);
+        Assert.Equal("Required document accepted", detail.TimelineEvents[0].Description);
+        Assert.DoesNotContain("Internal", detail.TimelineEvents[0].Description);
+
+        // Feedback from v1 must not bleed onto v2
+        var rejectedItem = detail.ChecklistItems.Single(i => i.Id == rejectedItemId);
+        Assert.Equal(2, rejectedItem.CurrentVersionNumber);
+        Assert.Null(rejectedItem.RejectionComment);
     }
 }
