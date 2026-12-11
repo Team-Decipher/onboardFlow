@@ -16,6 +16,8 @@ public class ChecklistItemDto
     public DateTime? DueDate { get; set; }
     public bool IsOverdue { get; set; }
     public int OrderIndex { get; set; }
+    public List<ChecklistItemApprovalStepDto> ApprovalSteps { get; set; } = new();
+    public List<string> ApprovalStepSummary { get; set; } = new();
     public DateTime CreatedAtUtc { get; set; }
 }
 

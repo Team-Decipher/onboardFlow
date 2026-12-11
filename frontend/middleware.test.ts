@@ -106,4 +106,27 @@ describe("client and staff route middleware", () => {
       )
     ).toBe("1");
   });
+
+  it("restricts approval workflow routes to Administrators only", () => {
+    const workflowRoutes = [
+      "/approval-workflows",
+      "/checklists/11111111-1111-1111-1111-111111111111/items/22222222-2222-2222-2222-222222222222/workflow",
+    ];
+
+    for (const path of workflowRoutes) {
+      expect(redirectPath(middleware(makeRequest(path)))).toBe("/login");
+
+      for (const role of ["Client", "Reviewer", "OnboardingManager"]) {
+        expect(redirectPath(middleware(makeRequest(path, role, "test-token")))).toBe(
+          "/unauthorized"
+        );
+      }
+
+      expect(
+        middleware(makeRequest(path, "Administrator", "admin-token")).headers.get(
+          "x-middleware-next"
+        )
+      ).toBe("1");
+    }
+  });
 });

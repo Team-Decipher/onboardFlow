@@ -25,7 +25,9 @@ public sealed class ReviewerQueueItemDto
     public string FileName { get; set; } = string.Empty;
     public int VersionNumber { get; set; } = 1;
     public string StageName { get; set; } = string.Empty;
+    public string StepName { get; set; } = string.Empty;
     public int SequenceOrder { get; set; } = 1;
+    public int TotalSteps { get; set; } = 1;
     public DateTime UploadedAt { get; set; }
     public string UploadedByName { get; set; } = string.Empty;
     public DateTime? DueDate { get; set; }
@@ -59,6 +61,8 @@ public sealed class ReviewTaskDetailDto
     public DateTime UploadedAt { get; set; }
     public string UploadedByName { get; set; } = string.Empty;
     public string StageName { get; set; } = string.Empty;
+    public string StepName { get; set; } = string.Empty;
+    public string? NextStepName { get; set; }
     public int StepNumber { get; set; } = 1;
     public int TotalSteps { get; set; } = 1;
     public string AssignedReviewerName { get; set; } = string.Empty;

@@ -43,15 +43,25 @@ public sealed class ApprovalReassignmentRepository : IApprovalReassignmentReposi
         Guid expectedPreviousReviewerId,
         Guid newReviewerId,
         DateTime utcNow,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Guid? expectedRowVersion = null)
     {
-        var affectedRows = await _context.ApprovalSteps
+        var newRowVersion = Guid.NewGuid();
+        var query = _context.ApprovalSteps
             .Where(s => s.Id == approvalStepId
                 && s.Status == ApprovalStepStatus.Pending
-                && s.ReviewerId == expectedPreviousReviewerId)
+                && s.ReviewerId == expectedPreviousReviewerId);
+
+        if (expectedRowVersion.HasValue)
+        {
+            query = query.Where(s => s.RowVersion == expectedRowVersion.Value);
+        }
+
+        var affectedRows = await query
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(s => s.ReviewerId, newReviewerId)
-                .SetProperty(s => s.UpdatedAtUtc, utcNow), ct);
+                .SetProperty(s => s.UpdatedAtUtc, utcNow)
+                .SetProperty(s => s.RowVersion, newRowVersion), ct);
 
         return affectedRows > 0;
     }

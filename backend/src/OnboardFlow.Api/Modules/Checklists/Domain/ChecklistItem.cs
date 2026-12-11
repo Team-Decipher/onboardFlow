@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using OnboardFlow.Api.Models;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 
@@ -22,6 +23,8 @@ public class ChecklistItem
     public DateTime? DueDate { get; set; }
 
     public int OrderIndex { get; set; } = 1;
+
+    public ICollection<ChecklistItemApprovalStep> ApprovalSteps { get; set; } = new List<ChecklistItemApprovalStep>();
 
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     public string CreatedBy { get; set; } = "System administrator";

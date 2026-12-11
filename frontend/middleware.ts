@@ -15,6 +15,8 @@ export function middleware(request: NextRequest) {
     pathname === route || pathname.startsWith(`${route}/`);
   const isAdministratorWorkspace = [
     '/admin',
+    '/approval-workflows',
+    '/checklists',
     '/client-organisations',
     '/organisations',
     '/users',
@@ -57,7 +59,7 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 1. Unauthenticated users visiting protected pages -> Redirect to /login
+  // 1. Unauthenticated users visiting protected pages -> Redirect to /login or /client/login
   if (isProtectedWorkspace && !token) {
     const loginUrl = new URL(isClientWorkspace ? '/client/login' : '/login', request.url);
     return NextResponse.redirect(loginUrl);
@@ -92,7 +94,7 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL('/unauthorized', request.url));
   }
 
-  // 2. Already authenticated users visiting login -> Redirect to /dashboard
+  // 2. Already authenticated users visiting login -> Redirect to workspace
   if (isAuthRoute && token) {
     if (role === 'Client') {
       return NextResponse.redirect(new URL('/your-onboarding', request.url));
@@ -112,6 +114,9 @@ export function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     '/admin/:path*',
+    '/approval-workflows',
+    '/approval-workflows/:path*',
+    '/checklists/:path*',
     '/dashboard/:path*',
     '/manager/:path*',
     '/onboarding-cases/:path*',
@@ -129,11 +134,9 @@ export const config = {
     '/manage-user',
     '/workspace/:path*',
     '/cases/:path*',
-    '/onboarding-cases/:path*',
     '/overview',
     '/',
     '/your-onboarding',
     '/login',
   ],
 };
-

@@ -14,6 +14,8 @@ public sealed class ApprovalStepDto
     public Guid ReviewerId { get; set; }
     public string ReviewerName { get; set; } = string.Empty;
     public int SequenceOrder { get; set; } = 1;
+    public int TotalSteps { get; set; } = 1;
+    public string StepName { get; set; } = string.Empty;
     public string Status { get; set; } = nameof(ApprovalStepStatus.Pending);
     public string? DecisionComment { get; set; }
     public DateTime? ReviewedAtUtc { get; set; }

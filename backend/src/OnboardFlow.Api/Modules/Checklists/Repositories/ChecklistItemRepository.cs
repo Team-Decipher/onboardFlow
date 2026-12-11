@@ -21,6 +21,8 @@ public class ChecklistItemRepository : IChecklistItemRepository
     {
         return await _context.ChecklistItems
             .Include(i => i.AssignedReviewer)
+            .Include(i => i.ApprovalSteps)
+                .ThenInclude(s => s.Reviewer)
             .Where(i => i.ChecklistTemplateId == templateId)
             .OrderBy(i => i.OrderIndex)
             .ThenBy(i => i.CreatedAtUtc)
@@ -31,6 +33,8 @@ public class ChecklistItemRepository : IChecklistItemRepository
     {
         return await _context.ChecklistItems
             .Include(i => i.AssignedReviewer)
+            .Include(i => i.ApprovalSteps)
+                .ThenInclude(s => s.Reviewer)
             .FirstOrDefaultAsync(i => i.Id == id);
     }
 

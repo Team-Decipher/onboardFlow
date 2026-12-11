@@ -28,9 +28,11 @@ public sealed class ApprovalStepsController : ControllerBase
 
     /// <summary>
     /// POST /api/approval-steps/{stepId}/approve
-    /// US-28: Approves a pending approval step assigned to the authenticated reviewer.
+    /// POST /api/approvals/{stepId}/approve
+    /// US-28 &amp; US-32: Approves a pending approval step assigned to the authenticated reviewer and advances sequential routing if configured.
     /// </summary>
     [HttpPost("api/approval-steps/{stepId:guid}/approve")]
+    [HttpPost("api/approvals/{stepId:guid}/approve")]
     [Authorize(Roles = AppRoles.Reviewer)]
     [ProducesResponseType(typeof(ApproveStepResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]

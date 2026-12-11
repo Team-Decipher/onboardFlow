@@ -298,10 +298,53 @@ namespace OnboardFlow.Api.Migrations
                     b.ToTable("LinkedCases");
                 });
 
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalAction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ApprovalStepId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTime>("DecidedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DecidedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<Guid?>("DocumentVersionId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApprovalStepId");
+
+                    b.HasIndex("DecidedAtUtc");
+
+                    b.HasIndex("DecidedByUserId");
+
+                    b.HasIndex("DocumentVersionId");
+
+                    b.ToTable("ApprovalActions", (string)null);
+                });
+
             modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalStep", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ApprovalWorkflowRunId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid?>("ApprovedByUserId")
@@ -340,6 +383,12 @@ namespace OnboardFlow.Api.Migrations
                     b.Property<Guid>("ReviewerId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
                     b.Property<int>("SequenceOrder")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -350,10 +399,24 @@ namespace OnboardFlow.Api.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<string>("StepName")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasDefaultValue("");
+
+                    b.Property<int>("TotalSteps")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ApprovalWorkflowRunId");
 
                     b.HasIndex("ApprovedByUserId");
 
@@ -361,13 +424,100 @@ namespace OnboardFlow.Api.Migrations
 
                     b.HasIndex("OnboardingCaseId");
 
-                    b.HasIndex("ReviewerId", "Status");
-
-                    b.HasIndex("CaseChecklistItemId", "DocumentVersionId", "SequenceOrder")
+                    b.HasIndex("CaseChecklistItemId", "DocumentVersionId")
                         .IsUnique()
                         .HasFilter("\"Status\" = 'Pending' AND \"DocumentVersionId\" IS NOT NULL");
 
+                    b.HasIndex("CaseChecklistItemId", "DocumentVersionNumber")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Pending' AND \"DocumentVersionId\" IS NULL");
+
+                    b.HasIndex("ReviewerId", "Status");
+
                     b.ToTable("ApprovalSteps", (string)null);
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalWorkflowRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CaseChecklistItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DocumentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("DocumentVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("DocumentVersionNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<Guid>("OnboardingCaseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("TotalSteps")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OnboardingCaseId");
+
+                    b.HasIndex("CaseChecklistItemId", "DocumentVersionId")
+                        .IsUnique()
+                        .HasFilter("\"DocumentVersionId\" IS NOT NULL");
+
+                    b.HasIndex("CaseChecklistItemId", "DocumentVersionNumber")
+                        .IsUnique()
+                        .HasFilter("\"DocumentVersionId\" IS NULL");
+
+                    b.ToTable("ApprovalWorkflowRuns", (string)null);
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalWorkflowRunStep", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ApprovalWorkflowRunId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("DueInDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(2);
+
+                    b.Property<Guid>("ReviewerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SequenceOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<string>("StepName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewerId");
+
+                    b.HasIndex("ApprovalWorkflowRunId", "SequenceOrder")
+                        .IsUnique();
+
+                    b.ToTable("ApprovalWorkflowRunSteps", (string)null);
                 });
 
             modelBuilder.Entity("OnboardFlow.Api.Modules.Checklists.Domain.ChecklistItem", b =>
@@ -420,6 +570,49 @@ namespace OnboardFlow.Api.Migrations
                     b.HasIndex("ChecklistTemplateId", "OrderIndex");
 
                     b.ToTable("ChecklistItems", (string)null);
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Checklists.Domain.ChecklistItemApprovalStep", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ChecklistItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("DueInDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(2);
+
+                    b.Property<Guid>("ReviewerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SequenceOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<string>("StepName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewerId");
+
+                    b.HasIndex("ChecklistItemId", "SequenceOrder")
+                        .IsUnique();
+
+                    b.ToTable("ChecklistItemApprovalSteps", (string)null);
                 });
 
             modelBuilder.Entity("OnboardFlow.Api.Modules.Onboarding.Domain.OnboardingCase", b =>
@@ -484,6 +677,9 @@ namespace OnboardFlow.Api.Migrations
                     b.Property<Guid?>("AssignedReviewerId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ChecklistItemId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -523,6 +719,8 @@ namespace OnboardFlow.Api.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AssignedReviewerId");
+
+                    b.HasIndex("ChecklistItemId");
 
                     b.HasIndex("OnboardingCaseId");
 
@@ -685,8 +883,32 @@ namespace OnboardFlow.Api.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalAction", b =>
+                {
+                    b.HasOne("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalStep", "ApprovalStep")
+                        .WithMany("Actions")
+                        .HasForeignKey("ApprovalStepId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OnboardFlow.Api.Modules.UsersAndAccess.Domain.User", "DecidedByUser")
+                        .WithMany()
+                        .HasForeignKey("DecidedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ApprovalStep");
+
+                    b.Navigation("DecidedByUser");
+                });
+
             modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalStep", b =>
                 {
+                    b.HasOne("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalWorkflowRun", "ApprovalWorkflowRun")
+                        .WithMany("Steps")
+                        .HasForeignKey("ApprovalWorkflowRunId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("OnboardFlow.Api.Modules.UsersAndAccess.Domain.User", null)
                         .WithMany()
                         .HasForeignKey("ApprovedByUserId")
@@ -710,9 +932,49 @@ namespace OnboardFlow.Api.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("ApprovalWorkflowRun");
+
                     b.Navigation("CaseChecklistItem");
 
                     b.Navigation("OnboardingCase");
+
+                    b.Navigation("Reviewer");
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalWorkflowRun", b =>
+                {
+                    b.HasOne("OnboardFlow.Api.Modules.Onboarding.Domain.OnboardingCaseItem", "CaseChecklistItem")
+                        .WithMany()
+                        .HasForeignKey("CaseChecklistItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OnboardFlow.Api.Modules.Onboarding.Domain.OnboardingCase", "OnboardingCase")
+                        .WithMany()
+                        .HasForeignKey("OnboardingCaseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CaseChecklistItem");
+
+                    b.Navigation("OnboardingCase");
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalWorkflowRunStep", b =>
+                {
+                    b.HasOne("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalWorkflowRun", "ApprovalWorkflowRun")
+                        .WithMany("SnapshotSteps")
+                        .HasForeignKey("ApprovalWorkflowRunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OnboardFlow.Api.Modules.UsersAndAccess.Domain.User", "Reviewer")
+                        .WithMany()
+                        .HasForeignKey("ReviewerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ApprovalWorkflowRun");
 
                     b.Navigation("Reviewer");
                 });
@@ -733,6 +995,25 @@ namespace OnboardFlow.Api.Migrations
                     b.Navigation("AssignedReviewer");
 
                     b.Navigation("ChecklistTemplate");
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Checklists.Domain.ChecklistItemApprovalStep", b =>
+                {
+                    b.HasOne("OnboardFlow.Api.Modules.Checklists.Domain.ChecklistItem", "ChecklistItem")
+                        .WithMany("ApprovalSteps")
+                        .HasForeignKey("ChecklistItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OnboardFlow.Api.Modules.UsersAndAccess.Domain.User", "Reviewer")
+                        .WithMany()
+                        .HasForeignKey("ReviewerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ChecklistItem");
+
+                    b.Navigation("Reviewer");
                 });
 
             modelBuilder.Entity("OnboardFlow.Api.Modules.Onboarding.Domain.OnboardingCase", b =>
@@ -769,6 +1050,11 @@ namespace OnboardFlow.Api.Migrations
                         .HasForeignKey("AssignedReviewerId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("OnboardFlow.Api.Modules.Checklists.Domain.ChecklistItem", "ChecklistItem")
+                        .WithMany()
+                        .HasForeignKey("ChecklistItemId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("OnboardFlow.Api.Modules.Onboarding.Domain.OnboardingCase", "OnboardingCase")
                         .WithMany("Items")
                         .HasForeignKey("OnboardingCaseId")
@@ -776,6 +1062,8 @@ namespace OnboardFlow.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("AssignedReviewer");
+
+                    b.Navigation("ChecklistItem");
 
                     b.Navigation("OnboardingCase");
                 });
@@ -800,6 +1088,23 @@ namespace OnboardFlow.Api.Migrations
             modelBuilder.Entity("OnboardFlow.Api.Models.ClientOrganisation", b =>
                 {
                     b.Navigation("LinkedCases");
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalStep", b =>
+                {
+                    b.Navigation("Actions");
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Approvals.Domain.ApprovalWorkflowRun", b =>
+                {
+                    b.Navigation("SnapshotSteps");
+
+                    b.Navigation("Steps");
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.Checklists.Domain.ChecklistItem", b =>
+                {
+                    b.Navigation("ApprovalSteps");
                 });
 
             modelBuilder.Entity("OnboardFlow.Api.Modules.Onboarding.Domain.OnboardingCase", b =>

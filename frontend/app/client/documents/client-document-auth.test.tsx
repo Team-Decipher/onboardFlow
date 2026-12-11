@@ -7,7 +7,27 @@ import ClientDocumentsPage from "./page";
 import ClientDocumentUploadPage from "./upload/page";
 
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+    replace: vi.fn(),
+    refresh: vi.fn(),
+  }),
   useSearchParams: () => new URLSearchParams(),
+}));
+
+vi.mock("@/features/auth/hooks/useAuth", () => ({
+  useAuth: () => ({
+    token: "test-client-token",
+    user: {
+      id: "client-1",
+      fullName: "Test Client",
+      email: "client@example.com",
+      role: "Client",
+    },
+    isLoading: false,
+    isAuthenticated: true,
+    logout: vi.fn(),
+  }),
 }));
 
 vi.mock("@/features/auth/components/RoleGuard", () => ({
@@ -34,7 +54,7 @@ describe("client document login fallbacks", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("[]")));
     render(<ClientDocumentsPage />);
 
-    await screen.findByText(/No checklist items found/);
+    await screen.findByText(/You have no onboarding cases/i);
     expect(screen.getByTestId("role-guard")).toHaveAttribute(
       "data-login-path",
       "/client/login"

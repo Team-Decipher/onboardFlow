@@ -1,7 +1,5 @@
-import { AdminSectionPlaceholder } from "@/features/admin/components/AdminSectionPlaceholder";
+import { ApprovalWorkflowEditor } from "@/features/approvals/components/ApprovalWorkflowEditor";
 
-export default function ApprovalWorkflowsPage() {
-  return (
-    <AdminSectionPlaceholder title="Approval workflows" />
-  );
+export default function AdminApprovalWorkflowsPage() {
+  return <ApprovalWorkflowEditor />;
 }

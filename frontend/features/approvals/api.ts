@@ -1,6 +1,11 @@
 import { RouteDocumentResponse } from "@/features/onboarding/types/onboarding.types";
 import {
   ApproveStepResponse,
+  ChecklistItemApprovalStepInput,
+  ChecklistItemApprovalWorkflow,
+  ChecklistTemplateItemSummary,
+  ChecklistTemplateSummary,
+  RejectApprovalStepResponse,
   RejectDocumentResponse,
   ReturnForCorrectionResponse,
   ReviewerQueueResponse,
@@ -20,6 +25,35 @@ export interface ApiResult<T> {
   status: number;
   data: T | null;
   message?: string;
+  errors?: Record<string, string[]> | string[];
+}
+
+function extractErrorMessage(payload: unknown): {
+  message?: string;
+  errors?: Record<string, string[]> | string[];
+} {
+  if (!payload || typeof payload !== "object") {
+    return {};
+  }
+
+  const record = payload as Record<string, unknown>;
+  const message =
+    typeof record.message === "string"
+      ? record.message
+      : typeof record.detail === "string"
+      ? record.detail
+      : typeof record.title === "string"
+      ? record.title
+      : undefined;
+
+  let errors: Record<string, string[]> | string[] | undefined;
+  if (Array.isArray(record.errors)) {
+    errors = record.errors.filter((e): e is string => typeof e === "string");
+  } else if (record.errors && typeof record.errors === "object") {
+    errors = record.errors as Record<string, string[]>;
+  }
+
+  return { message, errors };
 }
 
 export async function routeChecklistItemToReviewer(
@@ -64,11 +98,13 @@ export async function getMyReviewQueue(params?: {
   );
 
   const payload = await res.json().catch(() => null);
+  const { message, errors } = !res.ok ? extractErrorMessage(payload) : {};
   return {
     ok: res.ok,
     status: res.status,
     data: res.ok ? (payload as ReviewerQueueResponse) : null,
-    message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
+    message,
+    errors,
   };
 }
 
@@ -84,11 +120,13 @@ export async function getReviewTaskDetail(
   );
 
   const payload = await res.json().catch(() => null);
+  const { message, errors } = !res.ok ? extractErrorMessage(payload) : {};
   return {
     ok: res.ok,
     status: res.status,
     data: res.ok ? (payload as ReviewTaskDetail) : null,
-    message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
+    message,
+    errors,
   };
 }
 
@@ -113,11 +151,13 @@ export async function rejectReviewTask(
   );
 
   const payload = await res.json().catch(() => null);
+  const { message, errors } = !res.ok ? extractErrorMessage(payload) : {};
   return {
     ok: res.ok,
     status: res.status,
     data: res.ok ? (payload as RejectDocumentResponse) : null,
-    message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
+    message,
+    errors,
   };
 }
 
@@ -142,14 +182,13 @@ export async function returnReviewTaskForCorrection(
   );
 
   const payload = await res.json().catch(() => null);
+  const { message, errors } = !res.ok ? extractErrorMessage(payload) : {};
   return {
     ok: res.ok,
     status: res.status,
     data: res.ok ? (payload as ReturnForCorrectionResponse) : null,
-    message:
-      !res.ok && payload && typeof payload.message === "string"
-        ? payload.message
-        : undefined,
+    message,
+    errors,
   };
 }
 
@@ -158,7 +197,7 @@ export async function approveApprovalStep(
   comment?: string
 ): Promise<ApiResult<ApproveStepResponse>> {
   const res = await fetch(
-    `${getApiUrl()}/api/approval-steps/${encodeURIComponent(stepId)}/approve`,
+    `${getApiUrl()}/api/approvals/${encodeURIComponent(stepId)}/approve`,
     {
       method: "POST",
       headers: {
@@ -172,10 +211,133 @@ export async function approveApprovalStep(
   );
 
   const payload = await res.json().catch(() => null);
+  const { message, errors } = !res.ok ? extractErrorMessage(payload) : {};
   return {
     ok: res.ok,
     status: res.status,
     data: res.ok ? (payload as ApproveStepResponse) : null,
-    message: !res.ok && payload && typeof payload.message === "string" ? payload.message : undefined,
+    message,
+    errors,
+  };
+}
+
+export async function rejectApprovalStep(
+  approvalStepId: string,
+  reason: string,
+  comment?: string
+): Promise<ApiResult<RejectApprovalStepResponse>> {
+  const res = await fetch(
+    `${getApiUrl()}/api/approvals/${encodeURIComponent(approvalStepId)}/reject`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...buildAuthHeaders(),
+      },
+      body: JSON.stringify({
+        reason: reason.trim(),
+        comment: comment?.trim() || null,
+      }),
+    }
+  );
+
+  const payload = await res.json().catch(() => null);
+  const { message, errors } = !res.ok ? extractErrorMessage(payload) : {};
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as RejectApprovalStepResponse) : null,
+    message,
+    errors,
+  };
+}
+
+export async function getChecklistTemplates(): Promise<ApiResult<ChecklistTemplateSummary[]>> {
+  const res = await fetch(`${getApiUrl()}/api/checklist-templates`, {
+    method: "GET",
+    headers: buildAuthHeaders(),
+  });
+
+  const payload = await res.json().catch(() => null);
+  const { message, errors } = !res.ok ? extractErrorMessage(payload) : {};
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as ChecklistTemplateSummary[]) : null,
+    message,
+    errors,
+  };
+}
+
+export async function getChecklistTemplateItems(
+  checklistId: string
+): Promise<ApiResult<ChecklistTemplateItemSummary[]>> {
+  const res = await fetch(
+    `${getApiUrl()}/api/checklist-templates/${encodeURIComponent(checklistId)}/items`,
+    {
+      method: "GET",
+      headers: buildAuthHeaders(),
+    }
+  );
+
+  const payload = await res.json().catch(() => null);
+  const { message, errors } = !res.ok ? extractErrorMessage(payload) : {};
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as ChecklistTemplateItemSummary[]) : null,
+    message,
+    errors,
+  };
+}
+
+export async function getChecklistItemApprovalWorkflow(
+  checklistId: string,
+  itemId: string
+): Promise<ApiResult<ChecklistItemApprovalWorkflow>> {
+  const res = await fetch(
+    `${getApiUrl()}/api/checklists/${encodeURIComponent(checklistId)}/items/${encodeURIComponent(itemId)}/approval-steps`,
+    {
+      method: "GET",
+      headers: buildAuthHeaders(),
+    }
+  );
+
+  const payload = await res.json().catch(() => null);
+  const { message, errors } = !res.ok ? extractErrorMessage(payload) : {};
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as ChecklistItemApprovalWorkflow) : null,
+    message,
+    errors,
+  };
+}
+
+export async function updateChecklistItemApprovalWorkflow(
+  checklistId: string,
+  itemId: string,
+  steps: ChecklistItemApprovalStepInput[]
+): Promise<ApiResult<ChecklistItemApprovalWorkflow>> {
+  const res = await fetch(
+    `${getApiUrl()}/api/checklists/${encodeURIComponent(checklistId)}/items/${encodeURIComponent(itemId)}/approval-steps`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        ...buildAuthHeaders(),
+      },
+      body: JSON.stringify({ steps }),
+    }
+  );
+
+  const payload = await res.json().catch(() => null);
+  const { message, errors } = !res.ok ? extractErrorMessage(payload) : {};
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as ChecklistItemApprovalWorkflow) : null,
+    message,
+    errors,
   };
 }

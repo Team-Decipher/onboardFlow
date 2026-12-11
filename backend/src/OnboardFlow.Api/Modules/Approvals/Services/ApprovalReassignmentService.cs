@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -17,8 +16,6 @@ namespace OnboardFlow.Api.Modules.Approvals.Services;
 /// </summary>
 public sealed class ApprovalReassignmentService : IApprovalReassignmentService
 {
-    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> InMemoryStepLocks = new();
-
     private static readonly HashSet<string> ReassignablePendingStatuses = new(StringComparer.OrdinalIgnoreCase)
     {
         "Pending",
@@ -107,7 +104,8 @@ public sealed class ApprovalReassignmentService : IApprovalReassignmentService
             previousReviewerId,
             newReviewer!.Id,
             utcNow,
-            ct);
+            ct,
+            expectedRowVersion: step.RowVersion);
 
         if (!updated)
         {
@@ -136,7 +134,7 @@ public sealed class ApprovalReassignmentService : IApprovalReassignmentService
         ReassignReviewerCommand command,
         CancellationToken ct)
     {
-        var stepLock = InMemoryStepLocks.GetOrAdd(command.ApprovalStepId, _ => new SemaphoreSlim(1, 1));
+        var stepLock = ApprovalStepLocks.GetLock(command.ApprovalStepId);
         await stepLock.WaitAsync(ct);
         try
         {
@@ -155,6 +153,7 @@ public sealed class ApprovalReassignmentService : IApprovalReassignmentService
 
             step.ReviewerId = newReviewer!.Id;
             step.UpdatedAtUtc = utcNow;
+            step.RowVersion = Guid.NewGuid();
 
             if (step.CaseChecklistItem is not null)
             {

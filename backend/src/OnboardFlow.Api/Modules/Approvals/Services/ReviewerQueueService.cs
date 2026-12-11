@@ -135,18 +135,41 @@ public sealed class ReviewerQueueService : IReviewerQueueService
             .Where(s => s.CaseChecklistItemId == step.CaseChecklistItemId
                 && (!step.DocumentVersionId.HasValue || s.DocumentVersionId == step.DocumentVersionId)
                 && s.Status != ApprovalStepStatus.Reassigned
-                && s.Status != ApprovalStepStatus.Skipped)
+                && s.Status != ApprovalStepStatus.Skipped
+                && s.Status != ApprovalStepStatus.Cancelled)
             .OrderBy(s => s.SequenceOrder)
-            .Select(s => new { s.Id, s.SequenceOrder })
+            .Select(s => new { s.Id, s.SequenceOrder, s.StepName })
             .ToListAsync(ct);
 
-        var totalSteps = Math.Max(1, Math.Max(siblingSteps.Count, step.SequenceOrder));
+        var (resolvedStages, _) = await ApprovalSequenceResolver.ResolvePinnedSequenceAsync(
+            _context,
+            step,
+            ct);
+
         var positionIndex = siblingSteps.FindIndex(s => s.Id == step.Id);
-        var stepNumber = positionIndex >= 0
-            ? positionIndex + 1
-            : Math.Max(1, step.SequenceOrder);
+        var stepNumber = step.SequenceOrder > 0
+            ? step.SequenceOrder
+            : (positionIndex >= 0 ? positionIndex + 1 : 1);
+        var totalSteps = Math.Max(
+            1,
+            Math.Max(
+                resolvedStages.Count,
+                Math.Max(step.TotalSteps, Math.Max(siblingSteps.Count, stepNumber))));
 
         var baseItem = MapQueueItem(step, todayUtc, metadataLookup, uploaderNames);
+        var configuredCurrent = resolvedStages.FirstOrDefault(s => s.SequenceOrder == stepNumber);
+        var stepName = !string.IsNullOrWhiteSpace(step.StepName)
+            ? step.StepName
+            : !string.IsNullOrWhiteSpace(configuredCurrent?.StepName)
+                ? configuredCurrent.StepName
+                : baseItem.StageName;
+
+        var configuredNext = resolvedStages.FirstOrDefault(s => s.SequenceOrder == stepNumber + 1);
+        var siblingNext = siblingSteps.FirstOrDefault(s => s.SequenceOrder == stepNumber + 1 && !string.IsNullOrWhiteSpace(s.StepName));
+        string? nextStepName = !string.IsNullOrWhiteSpace(configuredNext?.StepName)
+            ? configuredNext.StepName
+            : siblingNext?.StepName;
+
         var assignedReviewerName = step.Reviewer?.FullName
             ?? step.CaseChecklistItem?.ReviewerName
             ?? "Assigned reviewer";
@@ -165,7 +188,9 @@ public sealed class ReviewerQueueService : IReviewerQueueService
             VersionNumber = baseItem.VersionNumber,
             UploadedAt = baseItem.UploadedAt,
             UploadedByName = baseItem.UploadedByName,
-            StageName = baseItem.StageName,
+            StageName = stepName,
+            StepName = stepName,
+            NextStepName = nextStepName,
             StepNumber = stepNumber,
             TotalSteps = totalSteps,
             AssignedReviewerName = assignedReviewerName,
@@ -176,7 +201,7 @@ public sealed class ReviewerQueueService : IReviewerQueueService
             ChecklistInstructions = BuildChecklistInstructions(
                 baseItem.ChecklistItemName,
                 baseItem.ClientOrganisationName,
-                baseItem.StageName)
+                stepName)
         };
 
         return new ReviewTaskDetailResult
@@ -280,7 +305,9 @@ public sealed class ReviewerQueueService : IReviewerQueueService
 
         var dueDate = step.DueDate ?? item?.DueDate;
         var isOverdue = dueDate.HasValue && dueDate.Value.Date < todayUtc;
-        var stageName = ResolveStageName(item, checklistItemName);
+        var stageName = !string.IsNullOrWhiteSpace(step.StepName)
+            ? step.StepName
+            : ResolveStageName(item, checklistItemName);
 
         var fileName = !string.IsNullOrWhiteSpace(docMeta?.FileName)
             ? docMeta.FileName
@@ -316,7 +343,9 @@ public sealed class ReviewerQueueService : IReviewerQueueService
             FileName = fileName,
             VersionNumber = versionNumber,
             StageName = stageName,
+            StepName = stageName,
             SequenceOrder = step.SequenceOrder,
+            TotalSteps = Math.Max(1, step.TotalSteps),
             UploadedAt = uploadedAt,
             UploadedByName = uploadedByName,
             DueDate = dueDate,

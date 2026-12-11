@@ -21,7 +21,8 @@ public interface IApprovalReassignmentRepository
         Guid expectedPreviousReviewerId,
         Guid newReviewerId,
         DateTime utcNow,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        Guid? expectedRowVersion = null);
     Task UpdateChecklistItemReviewerAsync(
         Guid checklistItemId,
         Guid newReviewerId,

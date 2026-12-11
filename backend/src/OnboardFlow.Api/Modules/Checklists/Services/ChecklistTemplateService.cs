@@ -63,6 +63,9 @@ public class ChecklistTemplateService : IChecklistTemplateService
             .Include(t => t.ClientTypes)
             .Include(t => t.Items)
                 .ThenInclude(i => i.AssignedReviewer)
+            .Include(t => t.Items)
+                .ThenInclude(i => i.ApprovalSteps)
+                    .ThenInclude(s => s.Reviewer)
             .FirstOrDefaultAsync(t => t.Id == templateId);
 
         if (template == null)
@@ -73,17 +76,24 @@ public class ChecklistTemplateService : IChecklistTemplateService
         var orderedItems = template.Items
             .OrderBy(i => i.OrderIndex)
             .ThenBy(i => i.CreatedAtUtc)
-            .Select(i => new ChecklistItemDto
+            .Select(i =>
             {
-                Id = i.Id,
-                ChecklistTemplateId = i.ChecklistTemplateId,
-                DocumentName = i.DocumentName,
-                IsRequired = i.IsRequired,
-                AssignedReviewerId = i.AssignedReviewerId,
-                AssignedReviewerName = i.AssignedReviewer?.FullName,
-                DueDate = i.DueDate,
-                OrderIndex = i.OrderIndex,
-                CreatedAtUtc = i.CreatedAtUtc
+                var approvalSteps = ChecklistApprovalStepMapper.MapItemSteps(i);
+                return new ChecklistItemDto
+                {
+                    Id = i.Id,
+                    ChecklistTemplateId = i.ChecklistTemplateId,
+                    DocumentName = i.DocumentName,
+                    IsRequired = i.IsRequired,
+                    AssignedReviewerId = i.AssignedReviewerId,
+                    AssignedReviewerName = i.AssignedReviewer?.FullName,
+                    DueDays = i.DueDays,
+                    DueDate = i.DueDate,
+                    OrderIndex = i.OrderIndex,
+                    ApprovalSteps = approvalSteps,
+                    ApprovalStepSummary = approvalSteps.Select(s => s.StepName).ToList(),
+                    CreatedAtUtc = i.CreatedAtUtc
+                };
             })
             .ToList();
 
