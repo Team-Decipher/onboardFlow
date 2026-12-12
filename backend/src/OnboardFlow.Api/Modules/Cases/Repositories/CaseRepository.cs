@@ -176,7 +176,6 @@ public class CaseRepository : ICaseRepository
             .Where(a => a.RelatedCaseId == caseId ||
                         (a.TargetEntity == "OnboardingCase" && a.TargetId == caseIdStr))
             .OrderByDescending(a => a.TimestampUtc)
-            .Take(20)
             .ToListAsync();
     }
 }

@@ -371,6 +371,46 @@ public class ClientOwnCaseQueryTests
                 TargetId = caseA.Id.ToString(),
                 Details = "Internal reviewer note that should not be exposed raw",
                 TimestampUtc = DateTime.UtcNow.AddMinutes(-2)
+            },
+            new AuditEntry
+            {
+                Action = "Document approved — final step",
+                ActorName = "Rowan Ellis",
+                RelatedCaseId = caseA.Id,
+                TargetEntity = "OnboardingCase",
+                TargetId = caseA.Id.ToString(),
+                Details = "Final staff-only approval note",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-1)
+            },
+            new AuditEntry
+            {
+                Action = "Document rejected",
+                ActorName = "Rowan Ellis",
+                RelatedCaseId = caseA.Id,
+                TargetEntity = "OnboardingCase",
+                TargetId = caseA.Id.ToString(),
+                Details = "Staff-only rejection note",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-3)
+            },
+            new AuditEntry
+            {
+                Action = "DocumentReturnedForCorrection",
+                ActorName = "Rowan Ellis",
+                RelatedCaseId = caseA.Id,
+                TargetEntity = "OnboardingCase",
+                TargetId = caseA.Id.ToString(),
+                Details = "Internal correction details",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-4)
+            },
+            new AuditEntry
+            {
+                Action = "CaseCompleted",
+                ActorName = "System",
+                RelatedCaseId = caseA.Id,
+                TargetEntity = "OnboardingCase",
+                TargetId = caseA.Id.ToString(),
+                Details = "Internal finalization details",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-5)
             }
         );
 
@@ -409,15 +449,64 @@ public class ClientOwnCaseQueryTests
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         var detail = Assert.IsType<CaseDetailDto>(ok.Value);
 
-        // Only the client-visible event directly linked to Case A is returned, with sanitized description
-        Assert.Single(detail.TimelineEvents);
-        Assert.Equal("Document approved", detail.TimelineEvents[0].Title);
+        // Client-visible events use safe descriptions that distinguish workflow progress and outcome.
+        Assert.Equal(3, detail.TimelineEvents.Count);
+        Assert.Equal("Approval step completed", detail.TimelineEvents[0].Title);
         Assert.Equal("Required document accepted", detail.TimelineEvents[0].Description);
-        Assert.DoesNotContain("Internal", detail.TimelineEvents[0].Description);
+        Assert.Equal("Correction requested", detail.TimelineEvents[1].Title);
+        Assert.Equal("Document returned for correction", detail.TimelineEvents[1].Description);
+        Assert.Equal("Case completed", detail.TimelineEvents[2].Title);
+        Assert.Equal("All required documents approved", detail.TimelineEvents[2].Description);
+        Assert.DoesNotContain(detail.TimelineEvents, e =>
+            e.Title.Contains("rejected", StringComparison.OrdinalIgnoreCase) ||
+            e.Title.Contains("final step", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(detail.TimelineEvents, e =>
+            e.Description.Contains("Internal", StringComparison.OrdinalIgnoreCase));
 
         // Feedback from v1 must not bleed onto v2
         var rejectedItem = detail.ChecklistItems.Single(i => i.Id == rejectedItemId);
         Assert.Equal(2, rejectedItem.CurrentVersionNumber);
         Assert.Null(rejectedItem.RejectionComment);
+    }
+
+    [Fact]
+    public async Task GetMyCase_FiltersClientVisibleEventsBeforeTakingLatestTwenty()
+    {
+        using var db = CreateDb();
+        var (caseA, _, clientUserA, _, _) = await SeedTwoClientCasesAsync(db);
+
+        db.AuditLogs.Add(new AuditEntry
+        {
+            Action = "DocumentApproved",
+            RelatedCaseId = caseA.Id,
+            TargetEntity = "OnboardingCase",
+            TargetId = caseA.Id.ToString(),
+            Details = "Safe mapping must replace this internal detail",
+            TimestampUtc = DateTime.UtcNow.AddMinutes(-30)
+        });
+
+        for (var i = 0; i < 20; i++)
+        {
+            db.AuditLogs.Add(new AuditEntry
+            {
+                Action = $"STAFF_ONLY_{i}",
+                RelatedCaseId = caseA.Id,
+                TargetEntity = "OnboardingCase",
+                TargetId = caseA.Id.ToString(),
+                Details = "Internal staff event",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-i)
+            });
+        }
+
+        await db.SaveChangesAsync();
+
+        var controller = CreateClientController(db, clientUserA.Id, caseA.ClientOrganisationId);
+        var result = await controller.GetMyCase();
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var detail = Assert.IsType<CaseDetailDto>(ok.Value);
+        var timelineEvent = Assert.Single(detail.TimelineEvents);
+        Assert.Equal("Approval step completed", timelineEvent.Title);
+        Assert.Equal("Required document accepted", timelineEvent.Description);
     }
 }

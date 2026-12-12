@@ -207,10 +207,8 @@ public class CaseQueryService : ICaseQueryService
         {
             ["ONBOARDING_CASE_CREATED"] = ("Case created", "Onboarding case initiated"),
             ["CASE_CREATED"] = ("Case created", "Onboarding case initiated"),
-            ["DocumentApproved"] = ("Document approved", "Required document accepted"),
-            ["DOCUMENT_APPROVED"] = ("Document approved", "Required document accepted"),
-            ["DocumentRejected"] = ("Document rejected", "Correction requested"),
-            ["DOCUMENT_REJECTED"] = ("Document rejected", "Correction requested"),
+            ["DocumentApproved"] = ("Approval step completed", "Required document accepted"),
+            ["DOCUMENT_APPROVED"] = ("Approval step completed", "Required document accepted"),
             ["DocumentReturnedForCorrection"] = ("Correction requested", "Document returned for correction"),
             ["DocumentUploaded"] = ("Document uploaded", "Document submitted for review"),
             ["DOCUMENT_UPLOADED"] = ("Document uploaded", "Document submitted for review"),
@@ -367,7 +365,10 @@ public class CaseQueryService : ICaseQueryService
         if (isClientView)
         {
             var clientAudits = await _repository.GetClientAuditLogsForCaseAsync(c.Id);
-            foreach (var a in clientAudits.OrderByDescending(a => a.TimestampUtc))
+            foreach (var a in clientAudits
+                         .Where(a => ClientVisibleAuditEvents.ContainsKey(a.Action))
+                         .OrderByDescending(a => a.TimestampUtc)
+                         .Take(20))
             {
                 if (ClientVisibleAuditEvents.TryGetValue(a.Action, out var mappedEvent))
                 {
