@@ -162,7 +162,7 @@ public class ClientOwnCaseQueryTests
                     DocumentName = "Company registration",
                     IsRequired = true,
                     OrderIndex = 1,
-                    Status = OnboardingItemStatuses.Approved,
+                    Status = OnboardingItemStatuses.InReview,
                     AssignedReviewerId = reviewer.Id
                 },
                 new()
@@ -210,6 +210,16 @@ public class ClientOwnCaseQueryTests
             DocumentVersionNumber = 1,
             Status = ApprovalStepStatus.Rejected,
             DecisionComment = "The tax reference is not legible."
+        });
+        db.ApprovalSteps.Add(new ApprovalStep
+        {
+            Id = Guid.NewGuid(),
+            OnboardingCaseId = caseA.Id,
+            CaseChecklistItemId = approvedItemId,
+            ReviewerId = reviewer.Id,
+            SequenceOrder = 1,
+            DocumentVersionNumber = 1,
+            Status = ApprovalStepStatus.Approved
         });
 
         await db.SaveChangesAsync();
@@ -367,9 +377,9 @@ public class ClientOwnCaseQueryTests
                 Action = "DocumentApproved",
                 ActorName = "Rowan Ellis",
                 RelatedCaseId = caseA.Id,
-                TargetEntity = "OnboardingCase",
-                TargetId = caseA.Id.ToString(),
-                Details = "Internal reviewer note that should not be exposed raw",
+                TargetEntity = "ApprovalStep",
+                TargetId = db.ApprovalSteps.Single(s => s.CaseChecklistItemId == approvedItemId).Id.ToString(),
+                Details = "Approved 'Company registration' (step 1); checklist status is 'In review'. Comment: internal reviewer note",
                 TimestampUtc = DateTime.UtcNow.AddMinutes(-2)
             },
             new AuditEntry
@@ -391,6 +401,26 @@ public class ClientOwnCaseQueryTests
                 TargetId = caseA.Id.ToString(),
                 Details = "Staff-only rejection note",
                 TimestampUtc = DateTime.UtcNow.AddMinutes(-3)
+            },
+            new AuditEntry
+            {
+                Action = "DocumentRejected",
+                ActorName = "Rowan Ellis",
+                RelatedCaseId = caseA.Id,
+                TargetEntity = "ApprovalStep",
+                TargetId = Guid.NewGuid().ToString(),
+                Details = "Staff-only rejection comment",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-3).AddSeconds(-1)
+            },
+            new AuditEntry
+            {
+                Action = "DOCUMENT_REJECTED",
+                ActorName = "Rowan Ellis",
+                RelatedCaseId = caseA.Id,
+                TargetEntity = "ApprovalStep",
+                TargetId = Guid.NewGuid().ToString(),
+                Details = "Another private rejection comment",
+                TimestampUtc = DateTime.UtcNow.AddMinutes(-3).AddSeconds(-2)
             },
             new AuditEntry
             {
@@ -449,19 +479,28 @@ public class ClientOwnCaseQueryTests
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         var detail = Assert.IsType<CaseDetailDto>(ok.Value);
 
-        // Client-visible events use safe descriptions that distinguish workflow progress and outcome.
-        Assert.Equal(3, detail.TimelineEvents.Count);
-        Assert.Equal("Approval step completed", detail.TimelineEvents[0].Title);
-        Assert.Equal("Required document accepted", detail.TimelineEvents[0].Description);
-        Assert.Equal("Correction requested", detail.TimelineEvents[1].Title);
-        Assert.Equal("Document returned for correction", detail.TimelineEvents[1].Description);
-        Assert.Equal("Case completed", detail.TimelineEvents[2].Title);
-        Assert.Equal("All required documents approved", detail.TimelineEvents[2].Description);
+        // Client-visible events use safe descriptions that distinguish progress and outcomes.
+        var intermediateApproval = Assert.Single(detail.TimelineEvents.Where(e => e.Title == "Approval step completed"));
+        Assert.Equal("Document moved to the next approval stage.", intermediateApproval.Description);
+        Assert.DoesNotContain("accept", intermediateApproval.Description, StringComparison.OrdinalIgnoreCase);
+
+        var finalApproval = Assert.Single(detail.TimelineEvents.Where(e => e.Title == "Required document accepted"));
+        Assert.Equal("All approval steps completed.", finalApproval.Description);
+
+        var rejectionEvents = detail.TimelineEvents
+            .Where(e => e.Description == "A reviewer requested corrections to this document.")
+            .ToList();
+        Assert.Equal(3, rejectionEvents.Count);
+        Assert.Contains(detail.TimelineEvents, e =>
+            e.Title == "Correction requested" &&
+            e.Description == "Document returned for correction");
+        Assert.Contains(detail.TimelineEvents, e =>
+            e.Title == "Case completed" &&
+            e.Description == "All required documents approved");
         Assert.DoesNotContain(detail.TimelineEvents, e =>
-            e.Title.Contains("rejected", StringComparison.OrdinalIgnoreCase) ||
-            e.Title.Contains("final step", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(detail.TimelineEvents, e =>
-            e.Description.Contains("Internal", StringComparison.OrdinalIgnoreCase));
+            e.Description.Contains("Internal", StringComparison.OrdinalIgnoreCase) ||
+            e.Description.Contains("staff-only", StringComparison.OrdinalIgnoreCase) ||
+            e.Description.Contains("private", StringComparison.OrdinalIgnoreCase));
 
         // Feedback from v1 must not bleed onto v2
         var rejectedItem = detail.ChecklistItems.Single(i => i.Id == rejectedItemId);
@@ -507,6 +546,46 @@ public class ClientOwnCaseQueryTests
         var detail = Assert.IsType<CaseDetailDto>(ok.Value);
         var timelineEvent = Assert.Single(detail.TimelineEvents);
         Assert.Equal("Approval step completed", timelineEvent.Title);
-        Assert.Equal("Required document accepted", timelineEvent.Description);
+        Assert.Equal("Document moved to the next approval stage.", timelineEvent.Description);
+    }
+
+    [Fact]
+    public async Task GetMyCase_MapsTerminalSingleStepApprovalToClientSafeAcceptance()
+    {
+        using var db = CreateDb();
+        var (caseA, _, clientUserA, approvedItemId, _) = await SeedTwoClientCasesAsync(db);
+        var approvalStepId = Guid.NewGuid();
+        caseA.Items.Single(item => item.Id == approvedItemId).Status = OnboardingItemStatuses.Approved;
+
+        db.ApprovalSteps.Add(new ApprovalStep
+        {
+            Id = approvalStepId,
+            OnboardingCaseId = caseA.Id,
+            CaseChecklistItemId = approvedItemId,
+            ReviewerId = db.Users.Single(user => user.Role == AppRoles.Reviewer).Id,
+            SequenceOrder = 1,
+            DocumentVersionNumber = 1,
+            Status = ApprovalStepStatus.Approved
+        });
+        db.AuditLogs.Add(new AuditEntry
+        {
+            Action = "DocumentApproved",
+            RelatedCaseId = caseA.Id,
+            TargetEntity = "ApprovalStep",
+            TargetId = approvalStepId.ToString(),
+            Details = "Approved 'Company registration' (step 1); checklist status is 'Approved'. Comment: internal note",
+            TimestampUtc = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var controller = CreateClientController(db, clientUserA.Id, caseA.ClientOrganisationId);
+        var result = await controller.GetMyCase();
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var detail = Assert.IsType<CaseDetailDto>(ok.Value);
+        var timelineEvent = Assert.Single(detail.TimelineEvents);
+        Assert.Equal("Required document accepted", timelineEvent.Title);
+        Assert.Equal("All approval steps completed.", timelineEvent.Description);
+        Assert.DoesNotContain("internal note", timelineEvent.Description, StringComparison.OrdinalIgnoreCase);
     }
 }

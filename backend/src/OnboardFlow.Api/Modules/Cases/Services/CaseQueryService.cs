@@ -207,8 +207,12 @@ public class CaseQueryService : ICaseQueryService
         {
             ["ONBOARDING_CASE_CREATED"] = ("Case created", "Onboarding case initiated"),
             ["CASE_CREATED"] = ("Case created", "Onboarding case initiated"),
-            ["DocumentApproved"] = ("Approval step completed", "Required document accepted"),
-            ["DOCUMENT_APPROVED"] = ("Approval step completed", "Required document accepted"),
+            ["DocumentApproved"] = ("Approval step completed", "Document moved to the next approval stage."),
+            ["DOCUMENT_APPROVED"] = ("Approval step completed", "Document moved to the next approval stage."),
+            ["Document approved — final step"] = ("Required document accepted", "All approval steps completed."),
+            ["DocumentRejected"] = ("Correction requested", "A reviewer requested corrections to this document."),
+            ["DOCUMENT_REJECTED"] = ("Correction requested", "A reviewer requested corrections to this document."),
+            ["Document rejected"] = ("Correction requested", "A reviewer requested corrections to this document."),
             ["DocumentReturnedForCorrection"] = ("Correction requested", "Document returned for correction"),
             ["DocumentUploaded"] = ("Document uploaded", "Document submitted for review"),
             ["DOCUMENT_UPLOADED"] = ("Document uploaded", "Document submitted for review"),
@@ -372,6 +376,11 @@ public class CaseQueryService : ICaseQueryService
             {
                 if (ClientVisibleAuditEvents.TryGetValue(a.Action, out var mappedEvent))
                 {
+                    if (string.Equals(a.Action, "DocumentApproved", StringComparison.OrdinalIgnoreCase))
+                    {
+                        mappedEvent = MapDocumentApprovalEvent(a, dbSteps);
+                    }
+
                     timelineEvents.Add(new CaseDetailTimelineEventDto
                     {
                         Id = a.Id,
@@ -458,6 +467,47 @@ public class CaseQueryService : ICaseQueryService
             ApprovalSteps = approvalSteps,
             TimelineEvents = timelineEvents
         };
+    }
+
+    private static (string Title, string Description) MapDocumentApprovalEvent(
+        AuditEntry audit,
+        IReadOnlyList<ApprovalStep> approvalSteps)
+    {
+        const string outcomeMarker = "checklist status is '";
+        var outcomeStart = audit.Details.IndexOf(outcomeMarker, StringComparison.OrdinalIgnoreCase);
+        if (outcomeStart >= 0)
+        {
+            outcomeStart += outcomeMarker.Length;
+            var outcomeEnd = audit.Details.IndexOf("'.", outcomeStart, StringComparison.Ordinal);
+            if (outcomeEnd > outcomeStart)
+            {
+                var recordedOutcome = audit.Details[outcomeStart..outcomeEnd];
+                if (string.Equals(recordedOutcome, OnboardingItemStatuses.InReview, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ("Approval step completed", "Document moved to the next approval stage.");
+                }
+
+                if (string.Equals(recordedOutcome, OnboardingItemStatuses.Approved, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ("Required document accepted", "All approval steps completed.");
+                }
+            }
+        }
+
+        if (string.Equals(audit.TargetEntity, nameof(ApprovalStep), StringComparison.OrdinalIgnoreCase) &&
+            Guid.TryParse(audit.TargetId, out var approvalStepId))
+        {
+            var linkedItemStatus = approvalSteps
+                .FirstOrDefault(step => step.Id == approvalStepId)?
+                .CaseChecklistItem?.Status;
+
+            if (string.Equals(linkedItemStatus, OnboardingItemStatuses.Approved, StringComparison.OrdinalIgnoreCase))
+            {
+                return ("Required document accepted", "All approval steps completed.");
+            }
+        }
+
+        return ("Approval step completed", "Document moved to the next approval stage.");
     }
 
     private static CaseSummaryDto MapToDto(OnboardingCase c)
