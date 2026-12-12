@@ -2,20 +2,26 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using OnboardFlow.Api.Common.Authorization;
+using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Approvals.Services;
 using OnboardFlow.Api.Modules.Cases.DTOs;
 using OnboardFlow.Api.Modules.Cases.Repositories;
+using OnboardFlow.Api.Modules.Documents.Contracts;
 using OnboardFlow.Api.Modules.Onboarding.Domain;
+using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 
 namespace OnboardFlow.Api.Modules.Cases.Services;
 
 public class CaseQueryService : ICaseQueryService
 {
     private readonly ICaseRepository _repository;
+    private readonly IDocumentReader? _documentReader;
 
-    public CaseQueryService(ICaseRepository repository)
+    public CaseQueryService(ICaseRepository repository, IDocumentReader? documentReader = null)
     {
         _repository = repository;
+        _documentReader = documentReader;
     }
 
     public async Task<IReadOnlyList<CaseSummaryDto>> SearchCasesAsync(string? search, string? stage, string? ownerId, string? status, string? clientType = null)
@@ -95,6 +101,51 @@ public class CaseQueryService : ICaseQueryService
         return dtoList;
     }
 
+    public async Task<IReadOnlyList<CaseSummaryDto>> GetMyCasesAsync(Guid clientOrganisationId, string? search = null, string? status = null)
+    {
+        var cases = await _repository.GetCasesByClientOrganisationAsync(clientOrganisationId);
+        var query = cases.AsEnumerable();
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(c =>
+                c.ReferenceCode.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                (c.ClientOrganisation != null && c.ClientOrganisation.Name.Contains(term, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        var dtoList = query.Select(MapToDto).ToList();
+
+        if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            var trimmedStatus = status.Trim();
+            dtoList = dtoList.Where(c => string.Equals(c.Status, trimmedStatus, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        return dtoList;
+    }
+
+    public async Task<CaseDetailDto?> GetMyCaseDetailAsync(Guid clientOrganisationId)
+    {
+        var onboardingCase = await _repository.GetLatestCaseForClientOrganisationAsync(clientOrganisationId);
+        if (onboardingCase == null)
+            return null;
+
+        return await MapToDetailDtoAsync(onboardingCase, isClientView: true);
+    }
+
+    public async Task<Guid?> ResolveCurrentClientOrganisationIdAsync(Guid userId)
+    {
+        if (userId == Guid.Empty)
+            return null;
+
+        var user = await _repository.GetUserByIdAsync(userId);
+        if (user is null || !user.IsActive || !string.Equals(user.Role, AppRoles.Client, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        return user.ClientOrganisationId;
+    }
+
     public async Task<CaseFilterOptionsDto> GetFilterOptionsAsync()
     {
         var owners = await _repository.GetCaseOwnersAsync();
@@ -142,16 +193,35 @@ public class CaseQueryService : ICaseQueryService
         return await MapToDetailDtoAsync(onboardingCase);
     }
 
-    public async Task<CaseDetailDto?> GetCaseDetailByIdOrReferenceAsync(string idOrRef)
+    public async Task<CaseDetailDto?> GetCaseDetailByIdOrReferenceAsync(string idOrRef, bool isClientView = false)
     {
         var onboardingCase = await _repository.GetCaseByIdOrReferenceAsync(idOrRef);
         if (onboardingCase == null)
             return null;
 
-        return await MapToDetailDtoAsync(onboardingCase);
+        return await MapToDetailDtoAsync(onboardingCase, isClientView);
     }
 
-    private async Task<CaseDetailDto> MapToDetailDtoAsync(OnboardingCase c)
+    private static readonly Dictionary<string, (string Title, string Description)> ClientVisibleAuditEvents =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ONBOARDING_CASE_CREATED"] = ("Case created", "Onboarding case initiated"),
+            ["CASE_CREATED"] = ("Case created", "Onboarding case initiated"),
+            ["DocumentApproved"] = ("Approval step completed", "Document moved to the next approval stage."),
+            ["DOCUMENT_APPROVED"] = ("Approval step completed", "Document moved to the next approval stage."),
+            ["Document approved — final step"] = ("Required document accepted", "All approval steps completed."),
+            ["DocumentRejected"] = ("Correction requested", "A reviewer requested corrections to this document."),
+            ["DOCUMENT_REJECTED"] = ("Correction requested", "A reviewer requested corrections to this document."),
+            ["Document rejected"] = ("Correction requested", "A reviewer requested corrections to this document."),
+            ["DocumentReturnedForCorrection"] = ("Correction requested", "Document returned for correction"),
+            ["DocumentUploaded"] = ("Document uploaded", "Document submitted for review"),
+            ["DOCUMENT_UPLOADED"] = ("Document uploaded", "Document submitted for review"),
+            ["DocumentCorrectionUploaded"] = ("Document uploaded", "Corrected document submitted for review"),
+            ["CaseCompleted"] = ("Case completed", "All required documents approved"),
+            ["CASE_COMPLETED"] = ("Case completed", "All required documents approved")
+        };
+
+    private async Task<CaseDetailDto> MapToDetailDtoAsync(OnboardingCase c, bool isClientView = false)
     {
         var stage = DetermineStage(c);
         var normalizedStatus = DetermineStatus(c);
@@ -204,6 +274,56 @@ public class CaseQueryService : ICaseQueryService
 
         // Fetch real approval steps (empty list if none exist)
         var dbSteps = await _repository.GetApprovalStepsForCaseAsync(c.Id);
+        var stepsByItemId = dbSteps
+            .OrderByDescending(s => s.ReviewedAtUtc ?? s.UpdatedAtUtc ?? s.CreatedAtUtc)
+            .GroupBy(s => s.CaseChecklistItemId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var docsByItemId = new Dictionary<Guid, DocumentMetadataDto>();
+        if (_documentReader is not null)
+        {
+            var caseDocs = await _documentReader.GetDocumentsForCaseAsync(c.Id);
+            foreach (var doc in caseDocs)
+            {
+                docsByItemId[doc.ChecklistItemId] = doc;
+            }
+        }
+
+        foreach (var item in checklistItems)
+        {
+            docsByItemId.TryGetValue(item.Id, out var docMeta);
+            if (docMeta is not null && docMeta.CurrentVersionNumber > 0)
+            {
+                item.CurrentVersionNumber = docMeta.CurrentVersionNumber;
+            }
+
+            if (stepsByItemId.TryGetValue(item.Id, out var itemSteps) && itemSteps.Count > 0)
+            {
+                var matchingVersionStep = docMeta is not null
+                    ? itemSteps.FirstOrDefault(s =>
+                        (docMeta.CurrentVersionId.HasValue && s.DocumentVersionId == docMeta.CurrentVersionId) ||
+                        s.DocumentVersionNumber == docMeta.CurrentVersionNumber)
+                    : itemSteps.First();
+
+                if (matchingVersionStep is not null && !item.CurrentVersionNumber.HasValue && matchingVersionStep.DocumentVersionNumber > 0)
+                {
+                    item.CurrentVersionNumber = matchingVersionStep.DocumentVersionNumber;
+                }
+
+                // Only surface rejection/correction feedback for the relevant rejected decision & current document version
+                var isRejectedItem = string.Equals(item.Status, "Rejected", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(item.Status, "Needs correction", StringComparison.OrdinalIgnoreCase);
+
+                if (isRejectedItem &&
+                    matchingVersionStep is not null &&
+                    matchingVersionStep.Status == ApprovalStepStatus.Rejected &&
+                    !string.IsNullOrWhiteSpace(matchingVersionStep.DecisionComment))
+                {
+                    item.RejectionComment = matchingVersionStep.DecisionComment;
+                }
+            }
+        }
+
         var approvalSteps = new List<CaseDetailApprovalStepDto>();
 
         if (dbSteps.Any())
@@ -247,11 +367,39 @@ public class CaseQueryService : ICaseQueryService
         }
 
         // Fetch real audit log timeline events (empty list if none exist)
-        var dbAudits = await _repository.GetAuditLogsForCaseAsync(c.Id, c.ReferenceCode);
         var timelineEvents = new List<CaseDetailTimelineEventDto>();
 
-        if (dbAudits.Any())
+        if (isClientView)
         {
+            var clientAudits = await _repository.GetClientAuditLogsForCaseAsync(c.Id);
+            foreach (var a in clientAudits
+                         .Where(a => ClientVisibleAuditEvents.ContainsKey(a.Action))
+                         .OrderByDescending(a => a.TimestampUtc)
+                         .Take(20))
+            {
+                if (ClientVisibleAuditEvents.TryGetValue(a.Action, out var mappedEvent))
+                {
+                    if (string.Equals(a.Action, "DocumentApproved", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(a.Action, "DOCUMENT_APPROVED", StringComparison.OrdinalIgnoreCase))
+                    {
+                        mappedEvent = MapDocumentApprovalEvent(a, dbSteps);
+                    }
+
+                    timelineEvents.Add(new CaseDetailTimelineEventDto
+                    {
+                        Id = a.Id,
+                        DateDisplay = a.TimestampUtc.ToString("dd MMM · HH:mm · yyyy", System.Globalization.CultureInfo.InvariantCulture),
+                        Title = mappedEvent.Title,
+                        Description = mappedEvent.Description,
+                        Status = "Completed",
+                        TimestampUtc = a.TimestampUtc
+                    });
+                }
+            }
+        }
+        else
+        {
+            var dbAudits = await _repository.GetAuditLogsForCaseAsync(c.Id, c.ReferenceCode);
             foreach (var a in dbAudits.OrderByDescending(a => a.TimestampUtc))
             {
                 timelineEvents.Add(new CaseDetailTimelineEventDto
@@ -303,12 +451,14 @@ public class CaseQueryService : ICaseQueryService
         return new CaseDetailDto
         {
             Id = c.Id,
+            ClientOrganisationId = c.ClientOrganisationId,
             CaseReference = c.ReferenceCode,
             ClientCode = clientCode,
             ClientOrganisationName = c.ClientOrganisation?.Name ?? "Unknown Organisation",
             ClientTypeName = c.ClientType?.Name ?? "Standard",
             ChecklistTemplateName = templateName,
             CaseOwnerName = c.OwnerUser?.FullName ?? "Unassigned",
+            CaseOwnerEmail = c.OwnerUser?.Email,
             StartDate = c.CreatedAtUtc,
             Stage = stage,
             Status = normalizedStatus,
@@ -321,6 +471,47 @@ public class CaseQueryService : ICaseQueryService
             ApprovalSteps = approvalSteps,
             TimelineEvents = timelineEvents
         };
+    }
+
+    private static (string Title, string Description) MapDocumentApprovalEvent(
+        AuditEntry audit,
+        IReadOnlyList<ApprovalStep> approvalSteps)
+    {
+        const string outcomeMarker = "checklist status is '";
+        var outcomeStart = audit.Details.IndexOf(outcomeMarker, StringComparison.OrdinalIgnoreCase);
+        if (outcomeStart >= 0)
+        {
+            outcomeStart += outcomeMarker.Length;
+            var outcomeEnd = audit.Details.IndexOf("'.", outcomeStart, StringComparison.Ordinal);
+            if (outcomeEnd > outcomeStart)
+            {
+                var recordedOutcome = audit.Details[outcomeStart..outcomeEnd];
+                if (string.Equals(recordedOutcome, OnboardingItemStatuses.InReview, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ("Approval step completed", "Document moved to the next approval stage.");
+                }
+
+                if (string.Equals(recordedOutcome, OnboardingItemStatuses.Approved, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ("Required document accepted", "All approval steps completed.");
+                }
+            }
+        }
+
+        if (string.Equals(audit.TargetEntity, nameof(ApprovalStep), StringComparison.OrdinalIgnoreCase) &&
+            Guid.TryParse(audit.TargetId, out var approvalStepId))
+        {
+            var linkedItemStatus = approvalSteps
+                .FirstOrDefault(step => step.Id == approvalStepId)?
+                .CaseChecklistItem?.Status;
+
+            if (string.Equals(linkedItemStatus, OnboardingItemStatuses.Approved, StringComparison.OrdinalIgnoreCase))
+            {
+                return ("Required document accepted", "All approval steps completed.");
+            }
+        }
+
+        return ("Approval step completed", "Document moved to the next approval stage.");
     }
 
     private static CaseSummaryDto MapToDto(OnboardingCase c)
