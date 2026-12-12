@@ -549,8 +549,10 @@ public class ClientOwnCaseQueryTests
         Assert.Equal("Document moved to the next approval stage.", timelineEvent.Description);
     }
 
-    [Fact]
-    public async Task GetMyCase_MapsTerminalSingleStepApprovalToClientSafeAcceptance()
+    [Theory]
+    [InlineData("DocumentApproved")]
+    [InlineData("DOCUMENT_APPROVED")]
+    public async Task GetMyCase_MapsTerminalSingleStepApprovalToClientSafeAcceptance(string action)
     {
         using var db = CreateDb();
         var (caseA, _, clientUserA, approvedItemId, _) = await SeedTwoClientCasesAsync(db);
@@ -569,7 +571,7 @@ public class ClientOwnCaseQueryTests
         });
         db.AuditLogs.Add(new AuditEntry
         {
-            Action = "DocumentApproved",
+            Action = action,
             RelatedCaseId = caseA.Id,
             TargetEntity = "ApprovalStep",
             TargetId = approvalStepId.ToString(),

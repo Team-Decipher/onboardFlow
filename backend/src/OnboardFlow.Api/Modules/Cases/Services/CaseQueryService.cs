@@ -376,7 +376,8 @@ public class CaseQueryService : ICaseQueryService
             {
                 if (ClientVisibleAuditEvents.TryGetValue(a.Action, out var mappedEvent))
                 {
-                    if (string.Equals(a.Action, "DocumentApproved", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(a.Action, "DocumentApproved", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(a.Action, "DOCUMENT_APPROVED", StringComparison.OrdinalIgnoreCase))
                     {
                         mappedEvent = MapDocumentApprovalEvent(a, dbSteps);
                     }
