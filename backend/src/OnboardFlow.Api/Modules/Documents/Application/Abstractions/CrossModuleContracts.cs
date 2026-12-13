@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,6 +16,8 @@ public interface ICaseAccess
     Task<string?> GetChecklistItemStatusAsync(Guid checklistItemId, CancellationToken ct = default);
     Task<int?> GetLastRejectedVersionAsync(
         Guid caseId, Guid checklistItemId, Guid documentId, CancellationToken ct = default);
+    Task<IReadOnlyDictionary<Guid, string>> GetUserNamesAsync(
+        IEnumerable<Guid> userIds, CancellationToken ct = default);
 }
 
 public sealed record ChecklistItemInfo(

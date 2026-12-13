@@ -358,6 +358,119 @@ public sealed class DocumentService : IDocumentService
             items);
     }
 
+    public async Task<DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>> GetVersionHistoryAsync(
+        Guid caseId,
+        Guid documentId,
+        CancellationToken ct = default)
+    {
+        if (_currentUser.UserId is not Guid userId)
+        {
+            return DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>.Fail(
+                StatusCodes.Status401Unauthorized,
+                null,
+                "Unauthorized",
+                "Authentication is required.");
+        }
+
+        // Check authorization before checking case/document existence to prevent ID enumeration.
+        var canAccessCase = _currentUser.IsInRole(AppRoles.Administrator) ||
+                            _currentUser.IsInRole(AppRoles.OnboardingManager) ||
+                            (_currentUser.IsInRole(AppRoles.Client) &&
+                             await _caseAccess.CanClientAccessCaseAsync(userId, caseId, ct));
+
+        if (!canAccessCase && !_currentUser.IsInRole(AppRoles.Reviewer))
+        {
+            return DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>.Fail(
+                StatusCodes.Status403Forbidden,
+                null,
+                "Forbidden",
+                "You do not have access to this case.");
+        }
+
+        var rawVersions = await _db.DocumentVersions
+            .AsNoTracking()
+            .Where(v => v.DocumentId == documentId && v.Document!.CaseId == caseId)
+            .OrderByDescending(v => v.VersionNumber)
+            .Select(v => new
+            {
+                v.Id,
+                v.Document!.ChecklistItemId,
+                v.VersionNumber,
+                v.OriginalFileName,
+                v.ContentType,
+                v.SizeBytes,
+                v.UploadedAt,
+                v.UploadedBy
+            })
+            .ToListAsync(ct);
+
+        if (rawVersions.Count == 0)
+        {
+            return DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>.Fail(
+                StatusCodes.Status404NotFound,
+                "document_not_found",
+                "Not Found",
+                "Document not found.");
+        }
+
+        // Capture the true latest version before any per-version reviewer filtering.
+        var latestVersionNumber = rawVersions[0].VersionNumber;
+        var visibleVersions = rawVersions;
+
+        if (!canAccessCase)
+        {
+            var filtered = new List<int>();
+            for (var i = 0; i < rawVersions.Count; i++)
+            {
+                var candidate = rawVersions[i];
+                if (await _caseAccess.CanReviewerDownloadAsync(
+                    userId, caseId, candidate.ChecklistItemId, documentId, candidate.Id, candidate.VersionNumber, ct))
+                {
+                    filtered.Add(i);
+                }
+            }
+
+            if (filtered.Count == 0)
+            {
+                return DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>.Fail(
+                    StatusCodes.Status404NotFound,
+                    "document_not_found",
+                    "Not Found",
+                    "Document not found.");
+            }
+
+            visibleVersions = filtered.Select(i => rawVersions[i]).ToList();
+        }
+
+        var userNames = await _caseAccess.GetUserNamesAsync(
+            visibleVersions.Select(v => v.UploadedBy), ct);
+
+        var history = visibleVersions
+            .Select(v =>
+            {
+                var resolvedName = userNames.TryGetValue(v.UploadedBy, out var fullName) &&
+                                   !string.IsNullOrWhiteSpace(fullName)
+                    ? fullName
+                    : "Unknown user";
+
+                return new DocumentVersionHistoryItemDto(
+                    v.Id,
+                    v.VersionNumber,
+                    v.OriginalFileName,
+                    v.ContentType,
+                    v.SizeBytes,
+                    v.UploadedAt,
+                    v.UploadedBy,
+                    v.VersionNumber == latestVersionNumber,
+                    resolvedName);
+            })
+            .ToList();
+
+        return DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>.Ok(
+            StatusCodes.Status200OK,
+            history);
+    }
+
     public async Task<DocumentOperationResult<DocumentDownloadDto>> DownloadAsync(
         Guid caseId, Guid documentId, int? versionNumber, CancellationToken ct = default)
     {

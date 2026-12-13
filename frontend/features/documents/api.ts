@@ -5,6 +5,7 @@ import {
 import {
   CaseDocumentListItem,
   DocumentUploadError,
+  DocumentVersionHistoryItem,
   UploadDocumentResponse,
 } from "./types";
 
@@ -149,6 +150,46 @@ export async function listCaseDocuments(
   }
 
   return (await res.json()) as CaseDocumentListItem[];
+}
+
+export async function getDocumentVersionHistory(
+  caseId: string,
+  documentId: string,
+  signal?: AbortSignal
+): Promise<DocumentVersionHistoryItem[]> {
+  const token = getToken();
+  const res = await fetch(
+    `${getApiUrl()}/api/cases/${encodeURIComponent(caseId)}/documents/${encodeURIComponent(documentId)}/versions`,
+    {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: "no-store",
+      signal,
+    }
+  );
+
+  if (res.status === 401) {
+    throw new DocumentUploadError(
+      "Your session has expired. Please sign in again.",
+      res.status
+    );
+  }
+  if (res.status === 403) {
+    throw new DocumentUploadError(
+      "You do not have permission to view this document's version history.",
+      res.status
+    );
+  }
+  if (res.status === 404) {
+    throw new DocumentUploadError("Document version history was not found.", res.status);
+  }
+  if (!res.ok) {
+    throw new DocumentUploadError(
+      `Failed to load version history (HTTP ${res.status}).`,
+      res.status
+    );
+  }
+
+  return (await res.json()) as DocumentVersionHistoryItem[];
 }
 
 export async function downloadCaseDocument(

@@ -29,6 +29,17 @@ public sealed record CaseDocumentListItemDto(
     DateTime UploadedAt,
     Guid UploadedBy);
 
+public sealed record DocumentVersionHistoryItemDto(
+    Guid VersionId,
+    int VersionNumber,
+    string FileName,
+    string ContentType,
+    long SizeBytes,
+    DateTime UploadedAt,
+    Guid UploadedBy,
+    bool IsCurrent,
+    string? UploadedByName = null);
+
 public sealed record DocumentOperationResult<T>(
     bool IsSuccess,
     int StatusCode,

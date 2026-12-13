@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
@@ -77,6 +79,20 @@ public sealed class CaseAccessAdapter : ICaseAccess
                            (step.DocumentId == documentId || step.DocumentId == null) &&
                            step.Status == ApprovalStepStatus.Rejected)
             .MaxAsync(step => (int?)step.DocumentVersionNumber, ct);
+
+    public async Task<IReadOnlyDictionary<Guid, string>> GetUserNamesAsync(
+        IEnumerable<Guid> userIds, CancellationToken ct = default)
+    {
+        var ids = userIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, string>();
+        }
+
+        return await _appDb.Users.AsNoTracking()
+            .Where(u => ids.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
+    }
 }
 
 public sealed class ChecklistItemReaderAdapter : IChecklistItemReader
