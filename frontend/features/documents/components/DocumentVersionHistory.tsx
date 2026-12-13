@@ -8,6 +8,7 @@ import { DocumentDownloadButton } from "./DocumentDownloadButton";
 interface DocumentVersionHistoryProps {
   caseId: string;
   documentId: string;
+  currentVersionNumber?: number;
   variant?: "dark" | "light";
 }
 
@@ -26,6 +27,7 @@ function formatUploadedAt(iso: string): string {
 export function DocumentVersionHistory({
   caseId,
   documentId,
+  currentVersionNumber,
   variant = "light",
 }: DocumentVersionHistoryProps) {
   const [expanded, setExpanded] = useState(false);
@@ -35,6 +37,13 @@ export function DocumentVersionHistory({
     null
   );
   const abortRef = useRef<AbortController | null>(null);
+  const expandedRef = useRef(expanded);
+  const prevDocKeyRef = useRef(`${caseId}:${documentId}`);
+  const prevVersionRef = useRef(currentVersionNumber);
+
+  useEffect(() => {
+    expandedRef.current = expanded;
+  }, [expanded]);
 
   const loadHistory = useCallback(async () => {
     abortRef.current?.abort();
@@ -65,6 +74,32 @@ export function DocumentVersionHistory({
       }
     }
   }, [caseId, documentId]);
+
+  useEffect(() => {
+    const docKey = `${caseId}:${documentId}`;
+    if (prevDocKeyRef.current !== docKey) {
+      prevDocKeyRef.current = docKey;
+      prevVersionRef.current = currentVersionNumber;
+      abortRef.current?.abort();
+      setExpanded(false);
+      setVersions(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    if (prevVersionRef.current !== currentVersionNumber) {
+      prevVersionRef.current = currentVersionNumber;
+      abortRef.current?.abort();
+      setVersions(null);
+      setError(null);
+      if (expandedRef.current) {
+        void loadHistory();
+      } else {
+        setLoading(false);
+      }
+    }
+  }, [caseId, documentId, currentVersionNumber, loadHistory]);
 
   useEffect(() => {
     return () => {
@@ -145,35 +180,38 @@ export function DocumentVersionHistory({
 
           {!loading && !error && versions && versions.length > 0 && (
             <ul className="space-y-2">
-              {versions.map((v) => (
-                <li key={v.versionId} className={rowClass(v.isCurrent)}>
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`text-xs font-semibold ${fileNameClass}`}>
-                        v{v.versionNumber}
-                      </span>
-                      <span className={`text-xs truncate ${fileNameClass}`}>
-                        {v.fileName}
-                      </span>
-                      <span className={v.isCurrent ? currentBadgeClass : previousBadgeClass}>
-                        {v.isCurrent ? "Current" : "Previous"}
-                      </span>
+              {versions.map((v) => {
+                const uploaderDisplay = v.uploadedByName?.trim() || "Unknown user";
+                return (
+                  <li key={v.versionId} className={rowClass(v.isCurrent)}>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`text-xs font-semibold ${fileNameClass}`}>
+                          v{v.versionNumber}
+                        </span>
+                        <span className={`text-xs truncate ${fileNameClass}`}>
+                          {v.fileName}
+                        </span>
+                        <span className={v.isCurrent ? currentBadgeClass : previousBadgeClass}>
+                          {v.isCurrent ? "Current" : "Previous"}
+                        </span>
+                      </div>
+                      <p className={`text-[11px] ${mutedTextClass}`}>
+                        {formatBytes(v.sizeBytes)} &middot; Uploaded {formatUploadedAt(v.uploadedAt)} &middot; By {uploaderDisplay}
+                      </p>
                     </div>
-                    <p className={`text-[11px] ${mutedTextClass}`}>
-                      {formatBytes(v.sizeBytes)} &middot; Uploaded {formatUploadedAt(v.uploadedAt)} &middot; By {v.uploadedBy}
-                    </p>
-                  </div>
 
-                  <div className="shrink-0">
-                    <DocumentDownloadButton
-                      caseId={caseId}
-                      documentId={documentId}
-                      fileName={v.fileName}
-                      version={v.versionNumber}
-                    />
-                  </div>
-                </li>
-              ))}
+                    <div className="shrink-0">
+                      <DocumentDownloadButton
+                        caseId={caseId}
+                        documentId={documentId}
+                        fileName={v.fileName}
+                        version={v.versionNumber}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

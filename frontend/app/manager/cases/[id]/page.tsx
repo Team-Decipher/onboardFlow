@@ -341,6 +341,7 @@ function CaseDetailContent() {
                                     <DocumentVersionHistory
                                       caseId={caseData.id}
                                       documentId={item.documentId}
+                                      currentVersionNumber={item.currentApprovalStep?.documentVersionNumber}
                                       variant="light"
                                     />
                                   )}

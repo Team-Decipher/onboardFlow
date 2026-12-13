@@ -81,7 +81,8 @@ public sealed class DocumentsController : ControllerBase
     }
 
     [HttpGet("api/cases/{caseId:guid}/documents/{documentId:guid}/versions")]
-    [Authorize(Roles = $"{AppRoles.Client},{AppRoles.OnboardingManager},{AppRoles.Administrator}")]
+    [Authorize(Roles = $"{AppRoles.Client},{AppRoles.OnboardingManager},{AppRoles.Administrator},{AppRoles.Reviewer}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType(typeof(IReadOnlyList<DocumentVersionHistoryItemDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]

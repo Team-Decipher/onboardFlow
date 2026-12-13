@@ -37,7 +37,8 @@ public sealed record DocumentVersionHistoryItemDto(
     long SizeBytes,
     DateTime UploadedAt,
     Guid UploadedBy,
-    bool IsCurrent);
+    bool IsCurrent,
+    string? UploadedByName = null);
 
 public sealed record DocumentOperationResult<T>(
     bool IsSuccess,

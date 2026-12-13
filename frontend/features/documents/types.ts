@@ -31,6 +31,7 @@ export interface DocumentVersionHistoryItem {
   uploadedAt: string;
   uploadedBy: string;
   isCurrent: boolean;
+  uploadedByName?: string | null;
 }
 
 export class DocumentUploadError extends Error {

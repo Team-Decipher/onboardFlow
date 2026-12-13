@@ -167,7 +167,13 @@ export async function getDocumentVersionHistory(
     }
   );
 
-  if (res.status === 401 || res.status === 403) {
+  if (res.status === 401) {
+    throw new DocumentUploadError(
+      "Your session has expired. Please sign in again.",
+      res.status
+    );
+  }
+  if (res.status === 403) {
     throw new DocumentUploadError(
       "You do not have permission to view this document's version history.",
       res.status

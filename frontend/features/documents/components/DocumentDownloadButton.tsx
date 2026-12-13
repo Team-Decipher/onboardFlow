@@ -37,7 +37,15 @@ export function DocumentDownloadButton({
         type="button"
         disabled={busy}
         onClick={download}
-        aria-label={fileName ? `Download ${fileName}` : "Download document"}
+        aria-label={
+          fileName
+            ? version !== undefined
+              ? `Download ${fileName} (version ${version})`
+              : `Download ${fileName}`
+            : version !== undefined
+            ? `Download document (version ${version})`
+            : "Download document"
+        }
         className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
       >
         {busy ? "Downloading…" : "Download"}

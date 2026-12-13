@@ -242,6 +242,7 @@ export default function ClientDocumentsPage() {
                         <DocumentVersionHistory
                           caseId={selectedCaseId}
                           documentId={doc.documentId}
+                          currentVersionNumber={doc.currentVersionNumber}
                           variant="dark"
                         />
                       </>
