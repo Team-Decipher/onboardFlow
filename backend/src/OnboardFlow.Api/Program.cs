@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using OnboardFlow.Api.Common.Authorization;
+using OnboardFlow.Api.Common.Email;
 using OnboardFlow.Api.Data;
 using OnboardFlow.Api.Models;
 using FluentValidation;
@@ -30,7 +31,9 @@ using OnboardFlow.Api.Modules.Documents.Contracts;
 using OnboardFlow.Api.Modules.Documents.Infrastructure;
 using OnboardFlow.Api.Modules.Onboarding.Services;
 using OnboardFlow.Api.Modules.UsersAndAccess.Authorization;
+using OnboardFlow.Api.Modules.UsersAndAccess.DTOs;
 using OnboardFlow.Api.Modules.UsersAndAccess.Services;
+using OnboardFlow.Api.Modules.UsersAndAccess.Validators;
 using Organisation = OnboardFlow.Api.Models.ClientOrganisation;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -46,6 +49,12 @@ builder.Services.AddScoped<IChecklistApprovalWorkflowService, ChecklistApprovalW
 builder.Services.AddScoped<IChecklistTemplateService, ChecklistTemplateService>();
 builder.Services.AddScoped<IPasswordHasher, Sha256PasswordHasher>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddOptions<BrevoOptions>()
+    .Bind(builder.Configuration.GetSection(BrevoOptions.SectionName));
+builder.Services.AddHttpClient<IEmailService, BrevoEmailService>();
+builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
+builder.Services.AddScoped<IValidator<ForgotPasswordRequest>, ForgotPasswordRequestValidator>();
+builder.Services.AddScoped<IValidator<ResetPasswordRequest>, ResetPasswordRequestValidator>();
 builder.Services.AddScoped<IOnboardingCaseService, OnboardingCaseService>();
 builder.Services.AddScoped<ICaseRepository, CaseRepository>();
 builder.Services.AddScoped<ICaseQueryService, CaseQueryService>();

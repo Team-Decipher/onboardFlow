@@ -1,8 +1,10 @@
 using System.Security.Claims;
+using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Models;
+using OnboardFlow.Api.Modules.UsersAndAccess.DTOs;
 using OnboardFlow.Api.Modules.UsersAndAccess.Services;
 
 namespace OnboardFlow.Api.Controllers;
@@ -101,4 +103,83 @@ public class AuthController : ControllerBase
     [HttpGet("reviews-queue")]
     public IActionResult ReviewQueueEndpoint() =>
         Ok(new { message = "Access granted to Reviewers and Onboarding Managers." });
+
+    // ─── POST /api/auth/forgot-password ────────────────────────────────────────
+
+    [AllowAnonymous]
+    [HttpPost("forgot-password")]
+    public async Task<IActionResult> ForgotPassword(
+        [FromBody] ForgotPasswordRequest request,
+        [FromServices] IValidator<ForgotPasswordRequest> validator,
+        [FromServices] IPasswordResetService passwordResetService,
+        CancellationToken cancellationToken)
+    {
+        var validation = await validator.ValidateAsync(request, cancellationToken);
+        if (!validation.IsValid)
+        {
+            return BadRequest(new
+            {
+                message = validation.Errors.First().ErrorMessage,
+                errors = validation.Errors.Select(e => e.ErrorMessage).ToArray()
+            });
+        }
+
+        await passwordResetService.RequestPasswordResetAsync(request.Email, cancellationToken);
+
+        return Ok(new
+        {
+            message = "If an account exists for that email, a reset link will arrive shortly."
+        });
+    }
+
+    // ─── GET /api/auth/reset-password/validate ─────────────────────────────────
+
+    [AllowAnonymous]
+    [HttpGet("reset-password/validate")]
+    public async Task<IActionResult> ValidateResetToken(
+        [FromQuery] string? token,
+        [FromServices] IPasswordResetService passwordResetService,
+        CancellationToken cancellationToken)
+    {
+        var result = await passwordResetService.ValidateTokenAsync(token ?? string.Empty, cancellationToken);
+        if (!result.IsValid)
+        {
+            return BadRequest(new { valid = false, message = result.ErrorMessage });
+        }
+
+        return Ok(new { valid = true });
+    }
+
+    // ─── POST /api/auth/reset-password ─────────────────────────────────────────
+
+    [AllowAnonymous]
+    [HttpPost("reset-password")]
+    public async Task<IActionResult> ResetPassword(
+        [FromBody] ResetPasswordRequest request,
+        [FromServices] IValidator<ResetPasswordRequest> validator,
+        [FromServices] IPasswordResetService passwordResetService,
+        CancellationToken cancellationToken)
+    {
+        var validation = await validator.ValidateAsync(request, cancellationToken);
+        if (!validation.IsValid)
+        {
+            return BadRequest(new
+            {
+                message = validation.Errors.First().ErrorMessage,
+                errors = validation.Errors.Select(e => e.ErrorMessage).ToArray()
+            });
+        }
+
+        var result = await passwordResetService.ResetPasswordAsync(
+            request.Token,
+            request.NewPassword,
+            cancellationToken);
+
+        if (!result.Succeeded)
+        {
+            return BadRequest(new { message = result.ErrorMessage });
+        }
+
+        return Ok(new { message = "Your password has been reset successfully. You can now sign in." });
+    }
 }
