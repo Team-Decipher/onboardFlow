@@ -22,6 +22,17 @@ export interface CaseDocumentListItem {
   uploadedBy: string;
 }
 
+export interface DocumentVersionHistoryItem {
+  versionId: string;
+  versionNumber: number;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+  uploadedBy: string;
+  isCurrent: boolean;
+}
+
 export class DocumentUploadError extends Error {
   readonly status: number;
   readonly code?: string;

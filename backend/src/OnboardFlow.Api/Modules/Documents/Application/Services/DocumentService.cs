@@ -358,6 +358,89 @@ public sealed class DocumentService : IDocumentService
             items);
     }
 
+    public async Task<DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>> GetVersionHistoryAsync(
+        Guid caseId,
+        Guid documentId,
+        CancellationToken ct = default)
+    {
+        var userId = _currentUser.UserId;
+        if (userId is null)
+        {
+            return DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>.Fail(
+                StatusCodes.Status401Unauthorized,
+                null,
+                "Unauthorized",
+                "Authentication is required.");
+        }
+
+        if (!await _caseAccess.CaseExistsAsync(caseId, ct))
+        {
+            return DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>.Fail(
+                StatusCodes.Status404NotFound,
+                null,
+                "Not Found",
+                "Case not found.");
+        }
+
+        var isElevated = _currentUser.IsInRole(AppRoles.Administrator) ||
+                         _currentUser.IsInRole(AppRoles.OnboardingManager);
+
+        if (!isElevated)
+        {
+            if (!_currentUser.IsInRole(AppRoles.Client) ||
+                !await _caseAccess.CanClientAccessCaseAsync(userId.Value, caseId, ct))
+            {
+                return DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>.Fail(
+                    StatusCodes.Status403Forbidden,
+                    null,
+                    "Forbidden",
+                    "You do not have access to this case.");
+            }
+        }
+
+        var rawVersions = await _db.DocumentVersions
+            .AsNoTracking()
+            .Where(v => v.DocumentId == documentId && v.Document!.CaseId == caseId)
+            .OrderByDescending(v => v.VersionNumber)
+            .Select(v => new
+            {
+                v.Id,
+                v.VersionNumber,
+                v.OriginalFileName,
+                v.ContentType,
+                v.SizeBytes,
+                v.UploadedAt,
+                v.UploadedBy
+            })
+            .ToListAsync(ct);
+
+        if (rawVersions.Count == 0)
+        {
+            return DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>.Fail(
+                StatusCodes.Status404NotFound,
+                "document_not_found",
+                "Not Found",
+                "Document not found.");
+        }
+
+        var latestVersionNumber = rawVersions[0].VersionNumber;
+        var history = rawVersions
+            .Select(v => new DocumentVersionHistoryItemDto(
+                v.Id,
+                v.VersionNumber,
+                v.OriginalFileName,
+                v.ContentType,
+                v.SizeBytes,
+                v.UploadedAt,
+                v.UploadedBy,
+                v.VersionNumber == latestVersionNumber))
+            .ToList();
+
+        return DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>.Ok(
+            StatusCodes.Status200OK,
+            history);
+    }
+
     public async Task<DocumentOperationResult<DocumentDownloadDto>> DownloadAsync(
         Guid caseId, Guid documentId, int? versionNumber, CancellationToken ct = default)
     {

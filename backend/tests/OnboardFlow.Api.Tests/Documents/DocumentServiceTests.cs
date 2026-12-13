@@ -421,4 +421,151 @@ public class DocumentServiceTests
         Assert.Equal(payload, storedBlob);
         Assert.Single(audit.Entries);
     }
+
+    [Fact]
+    public async Task GetVersionHistoryAsync_ReturnsMultipleVersionsNewestFirstWithMetadataAndNoBlobLeak()
+    {
+        await using var db = CreateInMemoryDb();
+        var storage = new FakeFileStorage();
+        var access = new FakeCaseAccess();
+        var user = new FakeCurrentUser { Role = AppRoles.Client };
+        var service = CreateService(db, storage: storage, caseAccess: access, currentUser: user);
+        var caseId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+
+        using var v1Stream = new MemoryStream(Encoding.UTF8.GetBytes("v1-body"));
+        var v1 = await service.UploadAsync(new UploadDocumentCommand(
+            caseId, itemId, "statement-v1.pdf", "application/pdf", v1Stream.Length, v1Stream));
+        Assert.True(v1.IsSuccess);
+
+        access.ItemStatus = OnboardingItemStatuses.NeedsCorrection;
+        using var v2Stream = new MemoryStream(Encoding.UTF8.GetBytes("v2-body-longer"));
+        var v2 = await service.UploadAsync(new UploadDocumentCommand(
+            caseId, itemId, "statement-v2.pdf", "application/pdf", v2Stream.Length, v2Stream));
+        Assert.True(v2.IsSuccess);
+
+        var history = await service.GetVersionHistoryAsync(caseId, v1.Value!.DocumentId);
+
+        Assert.True(history.IsSuccess);
+        Assert.Equal(200, history.StatusCode);
+        var items = history.Value!;
+        Assert.Equal(2, items.Count);
+
+        Assert.Equal(2, items[0].VersionNumber);
+        Assert.True(items[0].IsCurrent);
+        Assert.Equal("statement-v2.pdf", items[0].FileName);
+        Assert.Equal("application/pdf", items[0].ContentType);
+        Assert.Equal(v2Stream.Length, items[0].SizeBytes);
+        Assert.Equal(user.UserId, items[0].UploadedBy);
+        Assert.NotEqual(Guid.Empty, items[0].VersionId);
+
+        Assert.Equal(1, items[1].VersionNumber);
+        Assert.False(items[1].IsCurrent);
+        Assert.Equal("statement-v1.pdf", items[1].FileName);
+        Assert.Equal("application/pdf", items[1].ContentType);
+        Assert.Equal(v1Stream.Length, items[1].SizeBytes);
+        Assert.Equal(user.UserId, items[1].UploadedBy);
+        Assert.NotEqual(Guid.Empty, items[1].VersionId);
+
+        var dtoPropNames = items[0].GetType().GetProperties().Select(p => p.Name).ToList();
+        Assert.DoesNotContain(dtoPropNames, name => name.Contains("Blob", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(dtoPropNames, name => name.Contains("Url", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(dtoPropNames, name => name.Contains("Container", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData(AppRoles.Client)]
+    [InlineData(AppRoles.Administrator)]
+    [InlineData(AppRoles.OnboardingManager)]
+    public async Task GetVersionHistoryAsync_AllowsOwningClientAndElevatedRoles(string role)
+    {
+        await using var db = CreateInMemoryDb();
+        var access = new FakeCaseAccess { CanAccess = true };
+        var user = new FakeCurrentUser { Role = AppRoles.Client };
+        var service = CreateService(db, caseAccess: access, currentUser: user);
+        var caseId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("payload"));
+        var upload = await service.UploadAsync(new UploadDocumentCommand(
+            caseId, itemId, "doc.pdf", "application/pdf", stream.Length, stream));
+        Assert.True(upload.IsSuccess);
+
+        user.Role = role;
+        if (role != AppRoles.Client)
+        {
+            access.CanAccess = false;
+        }
+
+        var history = await service.GetVersionHistoryAsync(caseId, upload.Value!.DocumentId);
+
+        Assert.True(history.IsSuccess);
+        Assert.Equal(200, history.StatusCode);
+        var entry = Assert.Single(history.Value!);
+        Assert.True(entry.IsCurrent);
+    }
+
+    [Fact]
+    public async Task GetVersionHistoryAsync_ClientOfAnotherCase_Returns403()
+    {
+        await using var db = CreateInMemoryDb();
+        var access = new FakeCaseAccess { Exists = true, CanAccess = true };
+        var user = new FakeCurrentUser { Role = AppRoles.Client };
+        var service = CreateService(db, caseAccess: access, currentUser: user);
+        var caseId = Guid.NewGuid();
+
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("payload"));
+        var upload = await service.UploadAsync(new UploadDocumentCommand(
+            caseId, Guid.NewGuid(), "doc.pdf", "application/pdf", stream.Length, stream));
+        Assert.True(upload.IsSuccess);
+
+        access.CanAccess = false;
+        var result = await service.GetVersionHistoryAsync(caseId, upload.Value!.DocumentId);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(403, result.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetVersionHistoryAsync_Unauthenticated_Returns401()
+    {
+        await using var db = CreateInMemoryDb();
+        var user = new FakeCurrentUser { UserId = null };
+        var service = CreateService(db, currentUser: user);
+
+        var result = await service.GetVersionHistoryAsync(Guid.NewGuid(), Guid.NewGuid());
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(401, result.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetVersionHistoryAsync_MissingCaseOrDocumentOrCrossCase_Returns404()
+    {
+        await using var db = CreateInMemoryDb();
+        var access = new FakeCaseAccess { Exists = true, CanAccess = true };
+        var user = new FakeCurrentUser { Role = AppRoles.Client };
+        var service = CreateService(db, caseAccess: access, currentUser: user);
+        var caseId = Guid.NewGuid();
+
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("payload"));
+        var upload = await service.UploadAsync(new UploadDocumentCommand(
+            caseId, Guid.NewGuid(), "doc.pdf", "application/pdf", stream.Length, stream));
+        Assert.True(upload.IsSuccess);
+
+        var missingDoc = await service.GetVersionHistoryAsync(caseId, Guid.NewGuid());
+        Assert.False(missingDoc.IsSuccess);
+        Assert.Equal(404, missingDoc.StatusCode);
+        Assert.Equal("document_not_found", missingDoc.ErrorCode);
+
+        var crossCase = await service.GetVersionHistoryAsync(Guid.NewGuid(), upload.Value!.DocumentId);
+        Assert.False(crossCase.IsSuccess);
+        Assert.Equal(404, crossCase.StatusCode);
+        Assert.Equal("document_not_found", crossCase.ErrorCode);
+
+        access.Exists = false;
+        var missingCase = await service.GetVersionHistoryAsync(caseId, upload.Value.DocumentId);
+        Assert.False(missingCase.IsSuccess);
+        Assert.Equal(404, missingCase.StatusCode);
+    }
 }

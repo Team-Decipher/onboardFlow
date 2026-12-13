@@ -4,6 +4,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
 import { DocumentDownloadButton } from "@/features/documents/components/DocumentDownloadButton";
+import { DocumentVersionHistory } from "@/features/documents/components/DocumentVersionHistory";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { StatusBadge } from "@/features/onboarding/components/StatusBadge";
 import {
@@ -335,6 +336,13 @@ function CaseDetailContent() {
                                       <span className="font-semibold">Reviewer feedback: </span>
                                       <span>{rejectionReason}</span>
                                     </div>
+                                  )}
+                                  {item.documentId && (
+                                    <DocumentVersionHistory
+                                      caseId={caseData.id}
+                                      documentId={item.documentId}
+                                      variant="light"
+                                    />
                                   )}
                                 </td>
 
