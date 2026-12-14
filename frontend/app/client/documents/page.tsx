@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { DocumentDownloadButton } from "@/features/documents/components/DocumentDownloadButton";
+import { DocumentVersionHistory } from "@/features/documents/components/DocumentVersionHistory";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
 import { useAuth } from "@/features/auth/hooks/useAuth";
@@ -230,13 +231,21 @@ export default function ClientDocumentsPage() {
                       <p className="text-xs text-slate-300">Due {item.dueDateDisplay}</p>
                     )}
                     {doc ? (
-                      <p
-                        className={`text-xs ${
-                          canUploadCorrection ? "text-amber-200" : "text-emerald-300"
-                        }`}
-                      >
-                        Uploaded: {doc.fileName} (v{doc.currentVersionNumber})
-                      </p>
+                      <>
+                        <p
+                          className={`text-xs ${
+                            canUploadCorrection ? "text-amber-200" : "text-emerald-300"
+                          }`}
+                        >
+                          Uploaded: {doc.fileName} (v{doc.currentVersionNumber})
+                        </p>
+                        <DocumentVersionHistory
+                          caseId={selectedCaseId}
+                          documentId={doc.documentId}
+                          currentVersionNumber={doc.currentVersionNumber}
+                          variant="dark"
+                        />
+                      </>
                     ) : (
                       <p className="text-xs text-slate-400">
                         Not uploaded yet

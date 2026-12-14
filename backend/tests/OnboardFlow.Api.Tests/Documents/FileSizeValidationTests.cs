@@ -236,6 +236,9 @@ public class FileSizeValidationTests
             Guid userId, Guid caseId, Guid checklistItemId, Guid documentId, Guid versionId, int versionNumber,
             CancellationToken ct = default) => Task.FromResult(false);
         public Task<string?> GetChecklistItemStatusAsync(Guid checklistItemId, CancellationToken ct = default) => Task.FromResult<string?>("Missing");
+        public Task<IReadOnlyDictionary<Guid, string>> GetUserNamesAsync(
+            IEnumerable<Guid> userIds, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>());
     }
 
     private sealed class FakeCurrentUser : ICurrentUser

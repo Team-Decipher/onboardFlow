@@ -28,4 +28,9 @@ public interface IDocumentService
     Task<DocumentOperationResult<IReadOnlyList<CaseDocumentListItemDto>>> ListForCaseAsync(
         Guid caseId,
         CancellationToken ct = default);
+
+    Task<DocumentOperationResult<IReadOnlyList<DocumentVersionHistoryItemDto>>> GetVersionHistoryAsync(
+        Guid caseId,
+        Guid documentId,
+        CancellationToken ct = default);
 }

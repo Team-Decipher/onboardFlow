@@ -4,6 +4,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { DocumentDownloadButton } from "@/features/documents/components/DocumentDownloadButton";
+import { DocumentVersionHistory } from "@/features/documents/components/DocumentVersionHistory";
 import { RoleGuard } from "@/features/auth/components/RoleGuard";
 import { WorkspaceLayout } from "@/features/auth/components/WorkspaceLayout";
 import { StatusBadge } from "@/features/onboarding/components/StatusBadge";
@@ -266,6 +267,14 @@ function ReviewDocumentDetailContent() {
                         Version {task.versionNumber} · Uploaded {formatShortDate(task.uploadedAt)} by{" "}
                         {task.uploadedByName}
                       </div>
+                      {task.documentId && (
+                        <DocumentVersionHistory
+                          caseId={task.caseId}
+                          documentId={task.documentId}
+                          currentVersionNumber={task.versionNumber}
+                          variant="light"
+                        />
+                      )}
                     </div>
                   </div>
 

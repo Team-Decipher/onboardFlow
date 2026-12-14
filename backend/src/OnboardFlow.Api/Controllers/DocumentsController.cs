@@ -80,6 +80,24 @@ public sealed class DocumentsController : ControllerBase
         return Ok(result.Value);
     }
 
+    [HttpGet("api/cases/{caseId:guid}/documents/{documentId:guid}/versions")]
+    [Authorize(Roles = $"{AppRoles.Client},{AppRoles.OnboardingManager},{AppRoles.Administrator},{AppRoles.Reviewer}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(typeof(IReadOnlyList<DocumentVersionHistoryItemDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetVersionHistory(Guid caseId, Guid documentId, CancellationToken ct)
+    {
+        var result = await _documentService.GetVersionHistoryAsync(caseId, documentId, ct);
+        if (!result.IsSuccess)
+        {
+            return ToProblemResult(result.StatusCode, result.ErrorCode, result.ErrorTitle, result.ErrorDetail);
+        }
+
+        return Ok(result.Value);
+    }
+
     [HttpGet("api/cases/{caseId:guid}/documents/{documentId:guid}/download")]
     [Authorize(Roles = $"{AppRoles.Client},{AppRoles.OnboardingManager},{AppRoles.Administrator},{AppRoles.Reviewer}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
