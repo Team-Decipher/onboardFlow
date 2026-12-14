@@ -488,73 +488,6 @@ public class PasswordResetTests
         Assert.Contains(db.AuditLogs, a => a.Action == "ADMIN_PASSWORD_RESET_SENT" && a.TargetId == activeUser.Id.ToString());
     }
 
-    // ── PostgreSQL Concurrency Regression Test ────────────────────────────────
-
-    [Fact]
-    public async Task ResetPassword_ConcurrentRequests_OnlyOneSucceedsOnPostgres()
-    {
-        var connStr = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
-        if (string.IsNullOrWhiteSpace(connStr))
-        {
-            // Skip gracefully when running outside Docker/CI without PostgreSQL configured.
-            return;
-        }
-
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseNpgsql(connStr)
-            .Options;
-
-        var userId = Guid.NewGuid();
-        var uniqueEmail = $"concurrency-{userId:N}@example.com";
-
-        await using (var setupDb = new AppDbContext(options))
-        {
-            await setupDb.Database.MigrateAsync();
-            setupDb.Users.Add(new User
-            {
-                Id = userId,
-                Email = uniqueEmail,
-                FullName = "Concurrency Test User",
-                Role = AppRoles.Reviewer,
-                PasswordHash = new Sha256PasswordHasher().Hash("initial-password-123"),
-                IsActive = true,
-                SecurityStamp = Guid.NewGuid().ToString("N")
-            });
-            await setupDb.SaveChangesAsync();
-        }
-
-        try
-        {
-            var emailService = new RecordingEmailService();
-            await using (var issueDb = new AppDbContext(options))
-            {
-                var issueService = CreateResetService(issueDb, emailService);
-                await issueService.RequestPasswordResetAsync(uniqueEmail);
-            }
-
-            var rawToken = ExtractTokenFromEmail(emailService.SentMessages[0]);
-
-            await using var db1 = new AppDbContext(options);
-            await using var db2 = new AppDbContext(options);
-            var service1 = CreateResetService(db1, emailService);
-            var service2 = CreateResetService(db2, emailService);
-
-            var results = await Task.WhenAll(
-                service1.ResetPasswordAsync(rawToken, "concurrent-password-1"),
-                service2.ResetPasswordAsync(rawToken, "concurrent-password-2"));
-
-            Assert.Equal(1, results.Count(r => r.Succeeded));
-            Assert.Equal(1, results.Count(r => !r.Succeeded));
-        }
-        finally
-        {
-            await using var cleanupDb = new AppDbContext(options);
-            await cleanupDb.PasswordResetTokens.Where(t => t.UserId == userId).ExecuteDeleteAsync();
-            await cleanupDb.AuditLogs.Where(a => a.TargetId == userId.ToString()).ExecuteDeleteAsync();
-            await cleanupDb.Users.Where(u => u.Id == userId).ExecuteDeleteAsync();
-        }
-    }
-
     private sealed class RecordingEmailService : IEmailService
     {
         public List<EmailMessage> SentMessages { get; } = [];
@@ -592,6 +525,105 @@ public class PasswordResetTests
                 ? await request.Content.ReadAsStringAsync(cancellationToken)
                 : string.Empty);
             return _response;
+        }
+    }
+}
+
+[Collection("PostgreSqlSequentialApprovals")]
+public sealed class PasswordResetPostgreSqlTests
+{
+    [Fact]
+    public async Task ResetPassword_ConcurrentRequests_OnlyOneSucceedsOnPostgres()
+    {
+        var connStr = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            // Skip gracefully when running outside Docker/CI without PostgreSQL configured.
+            return;
+        }
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(connStr)
+            .Options;
+
+        var userId = Guid.NewGuid();
+        var uniqueEmail = $"concurrency-{userId:N}@example.com";
+
+        await using (var setupDb = new AppDbContext(options))
+        {
+            await setupDb.Database.MigrateAsync();
+            setupDb.Users.Add(new User
+            {
+                Id = userId,
+                Email = uniqueEmail,
+                FullName = "Concurrency Test User",
+                Role = AppRoles.Reviewer,
+                PasswordHash = new Sha256PasswordHasher().Hash("initial-password-123"),
+                IsActive = true,
+                SecurityStamp = Guid.NewGuid().ToString("N")
+            });
+            await setupDb.SaveChangesAsync();
+        }
+
+        try
+        {
+            var emailService = new RecordingEmailService();
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["App:FrontendUrl"] = "http://localhost:3000"
+                })
+                .Build();
+
+            await using (var issueDb = new AppDbContext(options))
+            {
+                var issueService = new PasswordResetService(
+                    issueDb,
+                    new Sha256PasswordHasher(),
+                    emailService,
+                    config,
+                    NullLogger<PasswordResetService>.Instance);
+                await issueService.RequestPasswordResetAsync(uniqueEmail);
+            }
+
+            var message = Assert.Single(emailService.SentMessages);
+            var marker = "/reset-password?token=";
+            var start = message.TextContent!.IndexOf(marker, StringComparison.Ordinal);
+            var urlPart = message.TextContent[(start + marker.Length)..];
+            var end = urlPart.IndexOfAny(['\r', '\n', ' ']);
+            var rawToken = HttpUtility.UrlDecode(end >= 0 ? urlPart[..end] : urlPart);
+
+            await using var db1 = new AppDbContext(options);
+            await using var db2 = new AppDbContext(options);
+            var service1 = new PasswordResetService(
+                db1, new Sha256PasswordHasher(), emailService, config, NullLogger<PasswordResetService>.Instance);
+            var service2 = new PasswordResetService(
+                db2, new Sha256PasswordHasher(), emailService, config, NullLogger<PasswordResetService>.Instance);
+
+            var results = await Task.WhenAll(
+                service1.ResetPasswordAsync(rawToken, "concurrent-password-1"),
+                service2.ResetPasswordAsync(rawToken, "concurrent-password-2"));
+
+            Assert.Equal(1, results.Count(r => r.Succeeded));
+            Assert.Equal(1, results.Count(r => !r.Succeeded));
+        }
+        finally
+        {
+            await using var cleanupDb = new AppDbContext(options);
+            await cleanupDb.PasswordResetTokens.Where(t => t.UserId == userId).ExecuteDeleteAsync();
+            await cleanupDb.AuditLogs.Where(a => a.TargetId == userId.ToString()).ExecuteDeleteAsync();
+            await cleanupDb.Users.Where(u => u.Id == userId).ExecuteDeleteAsync();
+        }
+    }
+
+    private sealed class RecordingEmailService : IEmailService
+    {
+        public List<EmailMessage> SentMessages { get; } = [];
+
+        public Task SendEmailAsync(EmailMessage message, CancellationToken cancellationToken = default)
+        {
+            SentMessages.Add(message);
+            return Task.CompletedTask;
         }
     }
 }

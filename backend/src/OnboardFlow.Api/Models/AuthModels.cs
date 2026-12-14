@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json.Serialization;
 
 namespace OnboardFlow.Api.Models;
 
@@ -24,6 +25,7 @@ public class UserDto
     public string? ClientOrganisationName { get; set; }
     public string Initials { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
+    [JsonIgnore]
     public string? SecurityStamp { get; set; }
 
     /// <summary>Derives display initials from a full name (domain logic lives on the model).</summary>

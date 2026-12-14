@@ -161,14 +161,20 @@ public sealed class PasswordResetService : IPasswordResetService
                 .Where(t => t.UserId == user.Id && t.UsedAtUtc == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAtUtc, now), cancellationToken);
 
-            await _db.Users
-                .Where(u => u.Id == user.Id)
+            var updatedUsers = await _db.Users
+                .Where(u => u.Id == user.Id && u.IsActive)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(u => u.PasswordHash, newPasswordHash)
                     .SetProperty(u => u.UpdatedAtUtc, now)
                     .SetProperty(u => u.PasswordChangedAtUtc, now)
                     .SetProperty(u => u.SecurityStamp, newSecurityStamp),
                     cancellationToken);
+
+            if (updatedUsers != 1)
+            {
+                await tx.RollbackAsync(cancellationToken);
+                return PasswordResetResult.Fail(InvalidOrExpiredMessage);
+            }
 
             _db.AuditLogs.Add(new AuditEntry
             {
