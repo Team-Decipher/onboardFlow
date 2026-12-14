@@ -24,6 +24,7 @@ public class UserDto
     public string? ClientOrganisationName { get; set; }
     public string Initials { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
+    public string? SecurityStamp { get; set; }
 
     /// <summary>Derives display initials from a full name (domain logic lives on the model).</summary>
     public static string BuildInitials(string? fullName)

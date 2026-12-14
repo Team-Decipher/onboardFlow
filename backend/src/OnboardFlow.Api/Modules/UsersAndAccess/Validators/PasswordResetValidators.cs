@@ -13,6 +13,15 @@ public sealed class ForgotPasswordRequestValidator : AbstractValidator<ForgotPas
     }
 }
 
+public sealed class ValidateResetTokenRequestValidator : AbstractValidator<ValidateResetTokenRequest>
+{
+    public ValidateResetTokenRequestValidator()
+    {
+        RuleFor(x => x.Token)
+            .NotEmpty().WithMessage("Password reset token is required.");
+    }
+}
+
 public sealed class ResetPasswordRequestValidator : AbstractValidator<ResetPasswordRequest>
 {
     public const int MinimumPasswordLength = 8;

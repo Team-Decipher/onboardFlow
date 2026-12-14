@@ -158,18 +158,26 @@ function ManageUserContent() {
   const handleSendPasswordReset = async () => {
     if (!isActive || isSendingReset) return;
 
+    const token = localStorage.getItem("onboardflow_token");
+    if (!token) {
+      setErrorMessage("Your session has expired. Please sign in again.");
+      return;
+    }
+
     setIsSendingReset(true);
     setErrorMessage(null);
     setSuccessMessage(null);
 
     try {
-      const token = localStorage.getItem("onboardflow_token");
-      const res = await fetch(`${apiUrl}/api/users/${userId}/reset-password`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      const res = await fetch(
+        `${apiUrl}/api/users/${encodeURIComponent(userId)}/reset-password`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
 
       const data = await res.json().catch(() => null);
       if (res.ok) {

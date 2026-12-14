@@ -1,16 +1,20 @@
 "use client";
 
-import { FormEvent, Suspense, useEffect, useState } from "react";
+import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AuthSplitLayout } from "@/features/auth/components/AuthSplitLayout";
 
 const MIN_PASSWORD_LENGTH = 8;
 
-function ResetPasswordContent() {
+function ResetPasswordContent({
+  token,
+  from,
+}: {
+  token: string;
+  from: string | null;
+}) {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const token = searchParams.get("token")?.trim() ?? "";
 
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -20,10 +24,21 @@ function ResetPasswordContent() {
   const [isValidatingToken, setIsValidatingToken] = useState(true);
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [showRequestNewLink, setShowRequestNewLink] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let ignore = false;
@@ -38,9 +53,12 @@ function ResetPasswordContent() {
       }
 
       try {
-        const response = await fetch(
-          `${apiUrl}/api/auth/reset-password/validate?token=${encodeURIComponent(token)}`
-        );
+        const response = await fetch(`${apiUrl}/api/auth/reset-password/validate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ token }),
+        });
         if (!ignore) {
           if (!response.ok) {
             const data = await response.json().catch(() => null);
@@ -68,6 +86,7 @@ function ResetPasswordContent() {
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFormError(null);
+    setShowRequestNewLink(false);
 
     if (!token) {
       setTokenError("This password reset link is missing a token. Please request a new one.");
@@ -89,6 +108,7 @@ function ResetPasswordContent() {
       const response = await fetch(`${apiUrl}/api/auth/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        cache: "no-store",
         body: JSON.stringify({
           token,
           newPassword,
@@ -102,13 +122,17 @@ function ResetPasswordContent() {
           data?.message ||
             "This password reset link is invalid or has expired. Please request a new one."
         );
+        setShowRequestNewLink(true);
         return;
       }
 
       setIsSuccess(true);
-      setTimeout(() => {
-        router.push("/login");
-      }, 2500);
+      if (from === "client" || from === "staff") {
+        const target = from === "client" ? "/client/login" : "/login";
+        redirectTimerRef.current = setTimeout(() => {
+          router.push(target);
+        }, 2500);
+      }
     } catch {
       setFormError("Network error: Could not reach the server. Please try again.");
     } finally {
@@ -156,7 +180,7 @@ function ResetPasswordContent() {
             Password updated
           </h2>
           <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
-            Your password has been reset successfully. Redirecting you to sign in...
+            Your password has been reset successfully. You can now sign in with your new password.
           </div>
           <div className="mt-6 space-y-2.5">
             <Link
@@ -200,7 +224,10 @@ function ResetPasswordContent() {
                   placeholder="••••••••"
                   onChange={(e) => {
                     setNewPassword(e.target.value);
-                    if (formError) setFormError(null);
+                    if (formError) {
+                      setFormError(null);
+                      setShowRequestNewLink(false);
+                    }
                   }}
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D7A78] focus:border-transparent transition-all pr-12"
                 />
@@ -231,7 +258,10 @@ function ResetPasswordContent() {
                   placeholder="••••••••"
                   onChange={(e) => {
                     setConfirmPassword(e.target.value);
-                    if (formError) setFormError(null);
+                    if (formError) {
+                      setFormError(null);
+                      setShowRequestNewLink(false);
+                    }
                   }}
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D7A78] focus:border-transparent transition-all pr-12"
                 />
@@ -251,14 +281,16 @@ function ResetPasswordContent() {
                 className="rounded-lg border border-red-200 bg-[#FDF2F2] p-3 text-xs text-red-700 space-y-1"
               >
                 <p>{formError}</p>
-                <p>
-                  <Link
-                    href="/forgot-password"
-                    className="font-semibold text-[#0D7A78] hover:underline"
-                  >
-                    Request a new reset link
-                  </Link>
-                </p>
+                {showRequestNewLink && (
+                  <p>
+                    <Link
+                      href="/forgot-password"
+                      className="font-semibold text-[#0D7A78] hover:underline"
+                    >
+                      Request a new reset link
+                    </Link>
+                  </p>
+                )}
               </div>
             )}
 
@@ -285,6 +317,14 @@ function ResetPasswordContent() {
   );
 }
 
+function ResetPasswordWithParams() {
+  const searchParams = useSearchParams();
+  const token = searchParams.get("token")?.trim() ?? "";
+  const from = searchParams.get("from");
+
+  return <ResetPasswordContent key={token} token={token} from={from} />;
+}
+
 export default function ResetPasswordPage() {
   return (
     <Suspense
@@ -294,7 +334,7 @@ export default function ResetPasswordPage() {
         </div>
       }
     >
-      <ResetPasswordContent />
+      <ResetPasswordWithParams />
     </Suspense>
   );
 }

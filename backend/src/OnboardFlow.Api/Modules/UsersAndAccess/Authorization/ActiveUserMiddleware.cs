@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using OnboardFlow.Api.Data;
@@ -32,6 +33,28 @@ public class ActiveUserMiddleware
                 await RejectAccountAsync(context);
                 return;
             }
+
+            if (user.PasswordChangedAtUtc.HasValue)
+            {
+                var tokenStamp = context.User.FindFirstValue("securityStamp");
+                if (!string.IsNullOrEmpty(user.SecurityStamp) &&
+                    !string.Equals(tokenStamp, user.SecurityStamp, StringComparison.Ordinal))
+                {
+                    await RejectSessionInvalidatedAsync(context);
+                    return;
+                }
+
+                if (string.IsNullOrEmpty(user.SecurityStamp))
+                {
+                    var iatClaim = context.User.FindFirstValue(JwtRegisteredClaimNames.Iat);
+                    if (!long.TryParse(iatClaim, out var iatSeconds) ||
+                        DateTimeOffset.FromUnixTimeSeconds(iatSeconds).UtcDateTime < user.PasswordChangedAtUtc.Value)
+                    {
+                        await RejectSessionInvalidatedAsync(context);
+                        return;
+                    }
+                }
+            }
         }
 
         await _next(context);
@@ -44,6 +67,16 @@ public class ActiveUserMiddleware
         await context.Response.WriteAsJsonAsync(new
         {
             message = "Your account is no longer active. Please contact your administrator."
+        });
+    }
+
+    private static async Task RejectSessionInvalidatedAsync(HttpContext context)
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsJsonAsync(new
+        {
+            message = "Your session has expired because your password was changed. Please sign in again."
         });
     }
 }

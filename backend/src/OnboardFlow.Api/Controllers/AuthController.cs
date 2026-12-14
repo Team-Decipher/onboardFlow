@@ -2,6 +2,7 @@ using System.Security.Claims;
 using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Models;
 using OnboardFlow.Api.Modules.UsersAndAccess.DTOs;
@@ -107,6 +108,7 @@ public class AuthController : ControllerBase
     // ─── POST /api/auth/forgot-password ────────────────────────────────────────
 
     [AllowAnonymous]
+    [EnableRateLimiting("PasswordResetPolicy")]
     [HttpPost("forgot-password")]
     public async Task<IActionResult> ForgotPassword(
         [FromBody] ForgotPasswordRequest request,
@@ -132,16 +134,29 @@ public class AuthController : ControllerBase
         });
     }
 
-    // ─── GET /api/auth/reset-password/validate ─────────────────────────────────
+    // ─── POST /api/auth/reset-password/validate ────────────────────────────────
 
     [AllowAnonymous]
-    [HttpGet("reset-password/validate")]
+    [EnableRateLimiting("PasswordResetPolicy")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [HttpPost("reset-password/validate")]
     public async Task<IActionResult> ValidateResetToken(
-        [FromQuery] string? token,
+        [FromBody] ValidateResetTokenRequest request,
+        [FromServices] IValidator<ValidateResetTokenRequest> validator,
         [FromServices] IPasswordResetService passwordResetService,
         CancellationToken cancellationToken)
     {
-        var result = await passwordResetService.ValidateTokenAsync(token ?? string.Empty, cancellationToken);
+        var validation = await validator.ValidateAsync(request, cancellationToken);
+        if (!validation.IsValid)
+        {
+            return BadRequest(new
+            {
+                valid = false,
+                message = validation.Errors.First().ErrorMessage
+            });
+        }
+
+        var result = await passwordResetService.ValidateTokenAsync(request.Token, cancellationToken);
         if (!result.IsValid)
         {
             return BadRequest(new { valid = false, message = result.ErrorMessage });
@@ -153,6 +168,8 @@ public class AuthController : ControllerBase
     // ─── POST /api/auth/reset-password ─────────────────────────────────────────
 
     [AllowAnonymous]
+    [EnableRateLimiting("PasswordResetPolicy")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [HttpPost("reset-password")]
     public async Task<IActionResult> ResetPassword(
         [FromBody] ResetPasswordRequest request,

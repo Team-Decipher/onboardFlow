@@ -49,16 +49,24 @@ public sealed class PasswordResetService : IPasswordResetService
             return;
         }
 
-        await IssueAndSendResetTokenAsync(
-            user,
-            requestedByAdmin: false,
-            adminId: null,
-            actorId: user.Id.ToString(),
-            actorEmail: user.Email,
-            actorRole: user.Role,
-            auditAction: "PASSWORD_RESET_REQUESTED",
-            auditDetails: $"Password reset link requested for '{user.Email}'.",
-            cancellationToken);
+        try
+        {
+            await IssueAndSendResetTokenAsync(
+                user,
+                requestedByAdmin: false,
+                adminId: null,
+                actorId: user.Id.ToString(),
+                actorEmail: user.Email,
+                actorRole: user.Role,
+                auditAction: "PASSWORD_RESET_REQUESTED",
+                auditDetails: $"Password reset link requested for '{user.Email}'.",
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Never expose email delivery failures as a 500 oracle on the anonymous forgot-password endpoint.
+            _logger.LogError(ex, "Password reset email dispatch failed for user {UserId}.", user.Id);
+        }
     }
 
     public async Task<PasswordResetValidationResult> ValidateTokenAsync(
@@ -102,21 +110,26 @@ public sealed class PasswordResetService : IPasswordResetService
             .Include(t => t.User)
             .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, cancellationToken);
 
-        if (resetToken == null ||
-            resetToken.UsedAtUtc != null ||
+        if (resetToken == null || resetToken.User == null)
+        {
+            // Log unmatched tokens via ILogger instead of writing to AuditLogs to prevent table flooding.
+            _logger.LogWarning("Password reset attempt rejected: unknown token.");
+            return PasswordResetResult.Fail(InvalidOrExpiredMessage);
+        }
+
+        if (resetToken.UsedAtUtc != null ||
             resetToken.ExpiresAtUtc <= now ||
-            resetToken.User == null ||
             !resetToken.User.IsActive)
         {
             _db.AuditLogs.Add(new AuditEntry
             {
                 Action = "PASSWORD_RESET_FAILED",
-                ActorId = resetToken?.UserId.ToString(),
-                ActorEmail = resetToken?.User?.Email,
-                ActorRole = resetToken?.User?.Role,
+                ActorId = resetToken.UserId.ToString(),
+                ActorEmail = resetToken.User.Email,
+                ActorRole = resetToken.User.Role,
                 TargetEntity = "User",
-                TargetId = resetToken?.UserId.ToString(),
-                Details = "Password reset attempt failed due to invalid, expired, used, or inactive token.",
+                TargetId = resetToken.UserId.ToString(),
+                Details = "Password reset attempt failed due to expired, used, or inactive-user token.",
                 TimestampUtc = now
             });
             await _db.SaveChangesAsync(cancellationToken);
@@ -124,24 +137,85 @@ public sealed class PasswordResetService : IPasswordResetService
             return PasswordResetResult.Fail(InvalidOrExpiredMessage);
         }
 
+        var newPasswordHash = _passwordHasher.Hash(newPassword);
+        var newSecurityStamp = Guid.NewGuid().ToString("N");
         var user = resetToken.User;
-        user.PasswordHash = _passwordHasher.Hash(newPassword);
-        user.UpdatedAtUtc = now;
-        resetToken.UsedAtUtc = now;
 
-        _db.AuditLogs.Add(new AuditEntry
+        if (_db.Database.IsRelational())
         {
-            Action = "PASSWORD_RESET_COMPLETED",
-            ActorId = user.Id.ToString(),
-            ActorEmail = user.Email,
-            ActorRole = user.Role,
-            TargetEntity = "User",
-            TargetId = user.Id.ToString(),
-            Details = $"Password reset completed for '{user.Email}'.",
-            TimestampUtc = now
-        });
+            await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
 
-        await _db.SaveChangesAsync(cancellationToken);
+            // Atomically claim the single-use token so concurrent requests cannot both succeed.
+            var claimedRows = await _db.PasswordResetTokens
+                .Where(t => t.Id == resetToken.Id && t.UsedAtUtc == null && t.ExpiresAtUtc > now)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAtUtc, now), cancellationToken);
+
+            if (claimedRows != 1)
+            {
+                await tx.RollbackAsync(cancellationToken);
+                return PasswordResetResult.Fail(InvalidOrExpiredMessage);
+            }
+
+            // Invalidate any other unused tokens for the same user in the same transaction.
+            await _db.PasswordResetTokens
+                .Where(t => t.UserId == user.Id && t.UsedAtUtc == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAtUtc, now), cancellationToken);
+
+            await _db.Users
+                .Where(u => u.Id == user.Id)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(u => u.PasswordHash, newPasswordHash)
+                    .SetProperty(u => u.UpdatedAtUtc, now)
+                    .SetProperty(u => u.PasswordChangedAtUtc, now)
+                    .SetProperty(u => u.SecurityStamp, newSecurityStamp),
+                    cancellationToken);
+
+            _db.AuditLogs.Add(new AuditEntry
+            {
+                Action = "PASSWORD_RESET_COMPLETED",
+                ActorId = user.Id.ToString(),
+                ActorEmail = user.Email,
+                ActorRole = user.Role,
+                TargetEntity = "User",
+                TargetId = user.Id.ToString(),
+                Details = $"Password reset completed for '{user.Email}'.",
+                TimestampUtc = now
+            });
+
+            await _db.SaveChangesAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+        }
+        else
+        {
+            user.PasswordHash = newPasswordHash;
+            user.UpdatedAtUtc = now;
+            user.PasswordChangedAtUtc = now;
+            user.SecurityStamp = newSecurityStamp;
+            resetToken.UsedAtUtc = now;
+
+            var otherUnused = await _db.PasswordResetTokens
+                .Where(t => t.UserId == user.Id && t.Id != resetToken.Id && t.UsedAtUtc == null)
+                .ToListAsync(cancellationToken);
+
+            foreach (var other in otherUnused)
+            {
+                other.UsedAtUtc = now;
+            }
+
+            _db.AuditLogs.Add(new AuditEntry
+            {
+                Action = "PASSWORD_RESET_COMPLETED",
+                ActorId = user.Id.ToString(),
+                ActorEmail = user.Email,
+                ActorRole = user.Role,
+                TargetEntity = "User",
+                TargetId = user.Id.ToString(),
+                Details = $"Password reset completed for '{user.Email}'.",
+                TimestampUtc = now
+            });
+
+            await _db.SaveChangesAsync(cancellationToken);
+        }
 
         _logger.LogInformation("Password reset completed for user {UserId}.", user.Id);
         return PasswordResetResult.Ok();
@@ -166,18 +240,27 @@ public sealed class PasswordResetService : IPasswordResetService
                 "Cannot send password reset instructions to a deactivated user account.");
         }
 
-        await IssueAndSendResetTokenAsync(
-            user,
-            requestedByAdmin: true,
-            adminId: adminId,
-            actorId: adminId,
-            actorEmail: adminEmail,
-            actorRole: adminRole,
-            auditAction: "ADMIN_PASSWORD_RESET_SENT",
-            auditDetails: $"Administrator triggered password reset email for '{user.Email}'.",
-            cancellationToken);
+        try
+        {
+            await IssueAndSendResetTokenAsync(
+                user,
+                requestedByAdmin: true,
+                adminId: adminId,
+                actorId: adminId,
+                actorEmail: adminEmail,
+                actorRole: adminRole,
+                auditAction: "ADMIN_PASSWORD_RESET_SENT",
+                auditDetails: $"Administrator triggered password reset email for '{user.Email}'.",
+                cancellationToken);
 
-        return AdminPasswordResetResult.Ok();
+            return AdminPasswordResetResult.Ok();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Admin-triggered password reset email failed for user {UserId}.", user.Id);
+            return AdminPasswordResetResult.DeliveryFailed(
+                "Email delivery service is unavailable. Password reset instructions could not be sent.");
+        }
     }
 
     private async Task IssueAndSendResetTokenAsync(
@@ -192,21 +275,10 @@ public sealed class PasswordResetService : IPasswordResetService
         CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow;
-
-        // Invalidate any prior unused tokens for this user
-        var activeTokens = await _db.PasswordResetTokens
-            .Where(t => t.UserId == user.Id && t.UsedAtUtc == null)
-            .ToListAsync(cancellationToken);
-
-        foreach (var existing in activeTokens)
-        {
-            existing.UsedAtUtc = now;
-        }
-
         var rawToken = GenerateSecureToken();
         var tokenHash = HashToken(rawToken);
 
-        _db.PasswordResetTokens.Add(new PasswordResetToken
+        var tokenEntity = new PasswordResetToken
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,
@@ -215,9 +287,9 @@ public sealed class PasswordResetService : IPasswordResetService
             ExpiresAtUtc = now.Add(TokenLifetime),
             RequestedByAdmin = requestedByAdmin,
             RequestedByAdminId = adminId
-        });
+        };
 
-        _db.AuditLogs.Add(new AuditEntry
+        var auditEntity = new AuditEntry
         {
             Action = auditAction,
             ActorId = actorId,
@@ -227,13 +299,69 @@ public sealed class PasswordResetService : IPasswordResetService
             TargetId = user.Id.ToString(),
             Details = auditDetails,
             TimestampUtc = now
-        });
+        };
 
-        await _db.SaveChangesAsync(cancellationToken);
+        if (_db.Database.IsRelational())
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
 
-        var resetUrl = BuildResetUrl(rawToken);
-        var emailMessage = BuildResetEmail(user, resetUrl);
-        await _emailService.SendEmailAsync(emailMessage, cancellationToken);
+            await _db.PasswordResetTokens
+                .Where(t => t.UserId == user.Id && t.UsedAtUtc == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAtUtc, now), cancellationToken);
+
+            _db.PasswordResetTokens.Add(tokenEntity);
+            _db.AuditLogs.Add(auditEntity);
+            await _db.SaveChangesAsync(cancellationToken);
+
+            try
+            {
+                var resetUrl = BuildResetUrl(rawToken);
+                var emailMessage = BuildResetEmail(user, resetUrl);
+                await _emailService.SendEmailAsync(emailMessage, cancellationToken);
+            }
+            catch
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+
+            await tx.CommitAsync(cancellationToken);
+        }
+        else
+        {
+            var priorTokens = await _db.PasswordResetTokens
+                .Where(t => t.UserId == user.Id && t.UsedAtUtc == null)
+                .ToListAsync(cancellationToken);
+
+            var priorSnapshots = priorTokens.Select(t => (Token: t, t.UsedAtUtc)).ToList();
+            foreach (var existing in priorTokens)
+            {
+                existing.UsedAtUtc = now;
+            }
+
+            _db.PasswordResetTokens.Add(tokenEntity);
+            _db.AuditLogs.Add(auditEntity);
+            await _db.SaveChangesAsync(cancellationToken);
+
+            try
+            {
+                var resetUrl = BuildResetUrl(rawToken);
+                var emailMessage = BuildResetEmail(user, resetUrl);
+                await _emailService.SendEmailAsync(emailMessage, cancellationToken);
+            }
+            catch
+            {
+                // Roll back InMemory state so prior valid tokens remain intact when email dispatch fails.
+                _db.PasswordResetTokens.Remove(tokenEntity);
+                _db.AuditLogs.Remove(auditEntity);
+                foreach (var snap in priorSnapshots)
+                {
+                    snap.Token.UsedAtUtc = snap.UsedAtUtc;
+                }
+                await _db.SaveChangesAsync(CancellationToken.None);
+                throw;
+            }
+        }
     }
 
     private string BuildResetUrl(string rawToken)

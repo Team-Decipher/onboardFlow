@@ -340,6 +340,9 @@ public class UsersController : ControllerBase
             {
                 AdminResetFailureReason.UserNotFound => NotFound(new { message = result.ErrorMessage }),
                 AdminResetFailureReason.UserDeactivated => BadRequest(new { message = result.ErrorMessage }),
+                AdminResetFailureReason.EmailDeliveryFailed => StatusCode(
+                    StatusCodes.Status503ServiceUnavailable,
+                    new { message = result.ErrorMessage }),
                 _ => BadRequest(new { message = result.ErrorMessage })
             };
         }

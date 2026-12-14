@@ -47,6 +47,7 @@ public class AppDbContext : DbContext
             entity.Property(u => u.FullName).IsRequired().HasMaxLength(256);
             entity.Property(u => u.Role).IsRequired().HasMaxLength(64);
             entity.Property(u => u.IsActive).HasDefaultValue(true);
+            entity.Property(u => u.SecurityStamp).HasMaxLength(64);
 
             entity.HasOne(u => u.ClientOrganisation)
                   .WithMany(o => o.Users)

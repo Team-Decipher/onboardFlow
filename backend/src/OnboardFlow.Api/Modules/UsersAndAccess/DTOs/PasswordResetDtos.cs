@@ -5,6 +5,11 @@ public sealed class ForgotPasswordRequest
     public string Email { get; set; } = string.Empty;
 }
 
+public sealed class ValidateResetTokenRequest
+{
+    public string Token { get; set; } = string.Empty;
+}
+
 public sealed class ResetPasswordRequest
 {
     public string Token { get; set; } = string.Empty;

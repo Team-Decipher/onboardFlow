@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
@@ -13,6 +14,7 @@ using OnboardFlow.Api.Common.Email;
 using OnboardFlow.Api.Controllers;
 using OnboardFlow.Api.Data;
 using OnboardFlow.Api.Models;
+using OnboardFlow.Api.Modules.UsersAndAccess.Authorization;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.DTOs;
 using OnboardFlow.Api.Modules.UsersAndAccess.Services;
@@ -46,7 +48,7 @@ public class PasswordResetTests
     private static AuthService CreateAuthService(AppDbContext db) =>
         new(db, new TokenService(CreateConfig()), new Sha256PasswordHasher());
 
-    private static PasswordResetService CreateResetService(AppDbContext db, RecordingEmailService emailService) =>
+    private static PasswordResetService CreateResetService(AppDbContext db, IEmailService emailService) =>
         new(
             db,
             new Sha256PasswordHasher(),
@@ -82,7 +84,8 @@ public class PasswordResetTests
             Role = role,
             ClientOrganisationId = orgId,
             PasswordHash = new Sha256PasswordHasher().Hash(password),
-            IsActive = isActive
+            IsActive = isActive,
+            SecurityStamp = Guid.NewGuid().ToString("N")
         };
         db.Users.Add(user);
         await db.SaveChangesAsync();
@@ -106,7 +109,10 @@ public class PasswordResetTests
     public async Task BrevoEmailService_SendsExpectedRequest_WhenApiKeyIsConfigured()
     {
         var handler = new StubHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.Created));
-        var httpClient = new HttpClient(handler);
+        var httpClient = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("https://api.brevo.com/v3/")
+        };
         var options = Options.Create(new BrevoOptions
         {
             ApiKey = "test-brevo-key",
@@ -150,7 +156,7 @@ public class PasswordResetTests
     }
 
     [Fact]
-    public async Task BrevoEmailService_SkipsHttpCall_WhenApiKeyIsMissing()
+    public async Task BrevoEmailService_Throws_WhenApiKeyIsMissing()
     {
         var handler = new StubHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.OK));
         var httpClient = new HttpClient(handler);
@@ -158,12 +164,12 @@ public class PasswordResetTests
 
         var service = new BrevoEmailService(httpClient, options, NullLogger<BrevoEmailService>.Instance);
 
-        await service.SendEmailAsync(new EmailMessage("user@example.com", "User", "Subj", "<p>Hi</p>"));
-
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SendEmailAsync(new EmailMessage("user@example.com", "User", "Subj", "<p>Hi</p>")));
         Assert.Empty(handler.Requests);
     }
 
-    // ── Forgot Password anti-enumeration & token issuance ─────────────────────
+    // ── Forgot Password anti-enumeration, rollback & token issuance ───────────
 
     [Fact]
     public async Task ForgotPassword_ReturnsSameGenericOk_ForActiveNonExistentAndDeactivatedUsers()
@@ -192,7 +198,6 @@ public class PasswordResetTests
         Assert.Equal(activeMsg, JsonSerializer.Serialize(missingOk.Value));
         Assert.Equal(activeMsg, JsonSerializer.Serialize(inactiveOk.Value));
 
-        // Only active user receives an email and gets a hashed token
         Assert.Single(emailService.SentMessages);
         Assert.Equal("active@example.com", emailService.SentMessages[0].ToEmail);
 
@@ -201,6 +206,32 @@ public class PasswordResetTests
         var rawToken = ExtractTokenFromEmail(emailService.SentMessages[0]);
         Assert.NotEqual(rawToken, tokens[0].TokenHash);
         Assert.Equal(PasswordResetService.HashToken(rawToken), tokens[0].TokenHash);
+    }
+
+    [Fact]
+    public async Task ForgotPassword_ReturnsGenericOkAndPreservesPriorToken_WhenEmailDeliveryFails()
+    {
+        await using var db = CreateDbContext();
+        var user = await SeedUserAsync(db, email: "nimali@example.com", isActive: true);
+
+        var recordingEmail = new RecordingEmailService();
+        var workingService = CreateResetService(db, recordingEmail);
+        await workingService.RequestPasswordResetAsync("nimali@example.com");
+        var firstRawToken = ExtractTokenFromEmail(recordingEmail.SentMessages[0]);
+
+        var failingService = CreateResetService(db, new FailingEmailService());
+        var controller = new AuthController(CreateAuthService(db));
+        var validator = new ForgotPasswordRequestValidator();
+
+        var res = await controller.ForgotPassword(
+            new ForgotPasswordRequest { Email = "nimali@example.com" }, validator, failingService, CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(res);
+
+        // Prior valid token must still be unused and valid because the failed attempt rolled back.
+        var validation = await workingService.ValidateTokenAsync(firstRawToken);
+        Assert.True(validation.IsValid);
+        Assert.Single(await db.PasswordResetTokens.Where(t => t.UserId == user.Id).ToListAsync());
     }
 
     [Fact]
@@ -233,7 +264,7 @@ public class PasswordResetTests
         Assert.Null(tokens[1].UsedAtUtc);
     }
 
-    // ── Reset Password, single-use, expiration & login verification ───────────
+    // ── Reset Password, single-use, expiration, audit flood & JWT revocation ─
 
     [Fact]
     public async Task ResetPassword_UpdatesPasswordHash_EnforcesSingleUse_AndAllowsLoginWithNewPassword()
@@ -249,7 +280,11 @@ public class PasswordResetTests
         await resetService.RequestPasswordResetAsync("nimali@example.com");
         var rawToken = ExtractTokenFromEmail(emailService.SentMessages[0]);
 
-        var validateOk = await controller.ValidateResetToken(rawToken, resetService, CancellationToken.None);
+        var validateOk = await controller.ValidateResetToken(
+            new ValidateResetTokenRequest { Token = rawToken },
+            new ValidateResetTokenRequestValidator(),
+            resetService,
+            CancellationToken.None);
         Assert.IsType<OkObjectResult>(validateOk);
 
         var resetValidator = new ResetPasswordRequestValidator();
@@ -265,7 +300,6 @@ public class PasswordResetTests
             CancellationToken.None);
         Assert.IsType<OkObjectResult>(resetRes);
 
-        // Old password fails, new password succeeds
         var oldLogin = await authService.LoginAsync(new LoginRequest
         {
             Email = "nimali@example.com",
@@ -280,7 +314,6 @@ public class PasswordResetTests
         });
         Assert.True(newLogin.Succeeded);
 
-        // Second use of the same token is rejected
         var secondUse = await controller.ResetPassword(
             new ResetPasswordRequest
             {
@@ -295,7 +328,7 @@ public class PasswordResetTests
     }
 
     [Fact]
-    public async Task ResetPassword_RejectsExpiredToken_AndShortPasswords()
+    public async Task ResetPassword_RejectsExpiredToken_ShortPasswords_AndDoesNotFloodAuditLogsForUnknownTokens()
     {
         await using var db = CreateDbContext();
         var user = await SeedUserAsync(db, email: "nimali@example.com", isActive: true);
@@ -329,12 +362,85 @@ public class PasswordResetTests
             resetService,
             CancellationToken.None);
         Assert.IsType<BadRequestObjectResult>(expiredRes);
+
+        var auditCountBeforeUnknown = await db.AuditLogs.CountAsync();
+        var unknownRes = await controller.ResetPassword(
+            new ResetPasswordRequest { Token = "completely-unknown-token", NewPassword = "valid-password-123" },
+            validator,
+            resetService,
+            CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(unknownRes);
+        Assert.Equal(auditCountBeforeUnknown, await db.AuditLogs.CountAsync());
+    }
+
+    [Fact]
+    public async Task ResetPassword_InvalidatesExistingJwtSession_InActiveUserMiddleware()
+    {
+        await using var db = CreateDbContext();
+        var user = await SeedUserAsync(db, email: "nimali@example.com", password: "old-password-123", isActive: true);
+
+        var authService = CreateAuthService(db);
+        var initialLogin = await authService.LoginAsync(new LoginRequest
+        {
+            Email = "nimali@example.com",
+            Password = "old-password-123"
+        });
+        Assert.True(initialLogin.Succeeded);
+
+        var emailService = new RecordingEmailService();
+        var resetService = CreateResetService(db, emailService);
+        await resetService.RequestPasswordResetAsync("nimali@example.com");
+        var rawToken = ExtractTokenFromEmail(emailService.SentMessages[0]);
+
+        var resetResult = await resetService.ResetPasswordAsync(rawToken, "new-password-456");
+        Assert.True(resetResult.Succeeded);
+
+        // Old JWT should be rejected by ActiveUserMiddleware (401)
+        var oldClaims = new JwtSecurityTokenHandler().ReadJwtToken(initialLogin.Token).Claims;
+        var oldContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(oldClaims, "Bearer")),
+            Response = { Body = new MemoryStream() }
+        };
+        var nextCalledForOld = false;
+        var middleware = new ActiveUserMiddleware(_ =>
+        {
+            nextCalledForOld = true;
+            return Task.CompletedTask;
+        });
+
+        await middleware.InvokeAsync(oldContext, db);
+        Assert.False(nextCalledForOld);
+        Assert.Equal(StatusCodes.Status401Unauthorized, oldContext.Response.StatusCode);
+
+        // New JWT after password reset should be accepted
+        var newLogin = await authService.LoginAsync(new LoginRequest
+        {
+            Email = "nimali@example.com",
+            Password = "new-password-456"
+        });
+        Assert.True(newLogin.Succeeded);
+
+        var newClaims = new JwtSecurityTokenHandler().ReadJwtToken(newLogin.Token).Claims;
+        var newContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(newClaims, "Bearer"))
+        };
+        var nextCalledForNew = false;
+        var middlewareForNew = new ActiveUserMiddleware(_ =>
+        {
+            nextCalledForNew = true;
+            return Task.CompletedTask;
+        });
+
+        await middlewareForNew.InvokeAsync(newContext, db);
+        Assert.True(nextCalledForNew);
     }
 
     // ── Admin Triggered Password Reset ────────────────────────────────────────
 
     [Fact]
-    public async Task AdminResetPassword_SendsEmailForActiveUser_AndRejectsDeactivatedOrMissingUsers()
+    public async Task AdminResetPassword_SendsEmailForActiveUser_RejectsDeactivated_AndReturns503OnEmailFailure()
     {
         await using var db = CreateDbContext();
         var activeUser = await SeedUserAsync(db, email: "staff@example.com", isActive: true, role: AppRoles.Reviewer);
@@ -365,6 +471,13 @@ public class PasswordResetTests
         Assert.IsType<BadRequestObjectResult>(deactivatedRes);
         Assert.Empty(emailService.SentMessages);
 
+        // When email delivery is unavailable, admin reset must fail explicitly with 503 and roll back token issuance.
+        var failingResetService = CreateResetService(db, new FailingEmailService());
+        var failedRes = await usersController.SendPasswordReset(activeUser.Id, failingResetService, CancellationToken.None);
+        var serviceUnavailable = Assert.IsType<ObjectResult>(failedRes);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, serviceUnavailable.StatusCode);
+        Assert.Empty(await db.PasswordResetTokens.Where(t => t.UserId == activeUser.Id).ToListAsync());
+
         var okRes = await usersController.SendPasswordReset(activeUser.Id, resetService, CancellationToken.None);
         Assert.IsType<OkObjectResult>(okRes);
         Assert.Single(emailService.SentMessages);
@@ -373,6 +486,73 @@ public class PasswordResetTests
         var token = await db.PasswordResetTokens.SingleAsync(t => t.UserId == activeUser.Id);
         Assert.True(token.RequestedByAdmin);
         Assert.Contains(db.AuditLogs, a => a.Action == "ADMIN_PASSWORD_RESET_SENT" && a.TargetId == activeUser.Id.ToString());
+    }
+
+    // ── PostgreSQL Concurrency Regression Test ────────────────────────────────
+
+    [Fact]
+    public async Task ResetPassword_ConcurrentRequests_OnlyOneSucceedsOnPostgres()
+    {
+        var connStr = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        if (string.IsNullOrWhiteSpace(connStr))
+        {
+            // Skip gracefully when running outside Docker/CI without PostgreSQL configured.
+            return;
+        }
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(connStr)
+            .Options;
+
+        var userId = Guid.NewGuid();
+        var uniqueEmail = $"concurrency-{userId:N}@example.com";
+
+        await using (var setupDb = new AppDbContext(options))
+        {
+            await setupDb.Database.MigrateAsync();
+            setupDb.Users.Add(new User
+            {
+                Id = userId,
+                Email = uniqueEmail,
+                FullName = "Concurrency Test User",
+                Role = AppRoles.Reviewer,
+                PasswordHash = new Sha256PasswordHasher().Hash("initial-password-123"),
+                IsActive = true,
+                SecurityStamp = Guid.NewGuid().ToString("N")
+            });
+            await setupDb.SaveChangesAsync();
+        }
+
+        try
+        {
+            var emailService = new RecordingEmailService();
+            await using (var issueDb = new AppDbContext(options))
+            {
+                var issueService = CreateResetService(issueDb, emailService);
+                await issueService.RequestPasswordResetAsync(uniqueEmail);
+            }
+
+            var rawToken = ExtractTokenFromEmail(emailService.SentMessages[0]);
+
+            await using var db1 = new AppDbContext(options);
+            await using var db2 = new AppDbContext(options);
+            var service1 = CreateResetService(db1, emailService);
+            var service2 = CreateResetService(db2, emailService);
+
+            var results = await Task.WhenAll(
+                service1.ResetPasswordAsync(rawToken, "concurrent-password-1"),
+                service2.ResetPasswordAsync(rawToken, "concurrent-password-2"));
+
+            Assert.Equal(1, results.Count(r => r.Succeeded));
+            Assert.Equal(1, results.Count(r => !r.Succeeded));
+        }
+        finally
+        {
+            await using var cleanupDb = new AppDbContext(options);
+            await cleanupDb.PasswordResetTokens.Where(t => t.UserId == userId).ExecuteDeleteAsync();
+            await cleanupDb.AuditLogs.Where(a => a.TargetId == userId.ToString()).ExecuteDeleteAsync();
+            await cleanupDb.Users.Where(u => u.Id == userId).ExecuteDeleteAsync();
+        }
     }
 
     private sealed class RecordingEmailService : IEmailService
@@ -384,6 +564,12 @@ public class PasswordResetTests
             SentMessages.Add(message);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class FailingEmailService : IEmailService
+    {
+        public Task SendEmailAsync(EmailMessage message, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Simulated email delivery failure.");
     }
 
     private sealed class StubHttpMessageHandler : HttpMessageHandler

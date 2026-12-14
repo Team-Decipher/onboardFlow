@@ -27,21 +27,21 @@ public sealed class BrevoEmailService : IEmailService
 
         if (string.IsNullOrWhiteSpace(_options.ApiKey))
         {
-            _logger.LogWarning(
-                "Brevo API key is not configured. Skipping email delivery to {RecipientEmail} with subject {Subject}.",
+            _logger.LogError(
+                "Brevo API key is not configured. Email delivery to {RecipientEmail} with subject {Subject} cannot proceed.",
                 message.ToEmail,
                 message.Subject);
-            return;
+
+            throw new InvalidOperationException("Email delivery service is not configured.");
         }
 
         var baseUrl = string.IsNullOrWhiteSpace(_options.ApiBaseUrl)
             ? "https://api.brevo.com/v3/"
             : _options.ApiBaseUrl.TrimEnd('/') + "/";
 
-        if (_httpClient.BaseAddress == null)
-        {
-            _httpClient.BaseAddress = new Uri(baseUrl, UriKind.Absolute);
-        }
+        var endpointUri = _httpClient.BaseAddress != null
+            ? new Uri(_httpClient.BaseAddress, "smtp/email")
+            : new Uri(new Uri(baseUrl, UriKind.Absolute), "smtp/email");
 
         var payload = new BrevoSendEmailRequest
         {
@@ -63,7 +63,7 @@ public sealed class BrevoEmailService : IEmailService
             TextContent = message.TextContent
         };
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, "smtp/email")
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpointUri)
         {
             Content = JsonContent.Create(payload)
         };

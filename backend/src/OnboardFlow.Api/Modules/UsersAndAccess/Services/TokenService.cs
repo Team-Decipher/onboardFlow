@@ -33,11 +33,13 @@ public class TokenService : ITokenService
             new("userId", user.Id), // 👈 Explicit userId claim
             new(JwtRegisteredClaimNames.Email, user.Email),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new(JwtRegisteredClaimNames.Iat, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64),
             new("name", user.FullName),
             new(ClaimTypes.Role, user.Role), // 👈 Official .NET Role claim
             new("role", user.Role),          // 👈 Standard JWT role claim for frontend clients
             new("clientOrganisationId", orgIdString), // 👈 Explicit clientOrganisationId claim
-            new("company", user.Company ?? string.Empty)
+            new("company", user.Company ?? string.Empty),
+            new("securityStamp", user.SecurityStamp ?? string.Empty)
         };
 
         var tokenDescriptor = new SecurityTokenDescriptor

@@ -50,7 +50,18 @@ describe("ResetPasswordPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Password must be at least 8 characters long."
     );
+    expect(
+      screen.queryByRole("link", { name: "Request a new reset link" })
+    ).not.toBeInTheDocument();
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:5000/api/auth/reset-password/validate",
+      expect.objectContaining({
+        method: "POST",
+        cache: "no-store",
+        body: JSON.stringify({ token: "valid-reset-token" }),
+      })
+    );
   });
 
   it("submits valid password reset and shows success state", async () => {

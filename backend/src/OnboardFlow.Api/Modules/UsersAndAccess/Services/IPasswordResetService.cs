@@ -25,7 +25,8 @@ public enum AdminResetFailureReason
 {
     None,
     UserNotFound,
-    UserDeactivated
+    UserDeactivated,
+    EmailDeliveryFailed
 }
 
 public sealed record AdminPasswordResetResult(
@@ -38,4 +39,6 @@ public sealed record AdminPasswordResetResult(
         new(false, AdminResetFailureReason.UserNotFound, message);
     public static AdminPasswordResetResult Deactivated(string message) =>
         new(false, AdminResetFailureReason.UserDeactivated, message);
+    public static AdminPasswordResetResult DeliveryFailed(string message) =>
+        new(false, AdminResetFailureReason.EmailDeliveryFailed, message);
 }

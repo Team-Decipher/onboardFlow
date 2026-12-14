@@ -127,7 +127,8 @@ public sealed class AuthService : IAuthService
         ClientOrganisationId  = user.ClientOrganisationId,
         ClientOrganisationName = user.ClientOrganisation?.Name,
         Initials              = UserDto.BuildInitials(user.FullName),
-        IsActive              = user.IsActive
+        IsActive              = user.IsActive,
+        SecurityStamp         = user.SecurityStamp
     };
 
     private async Task WriteAuditAsync(
