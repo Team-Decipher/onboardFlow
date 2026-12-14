@@ -815,6 +815,46 @@ namespace OnboardFlow.Api.Migrations
                     b.ToTable("ClientOrganisations", (string)null);
                 });
 
+            modelBuilder.Entity("OnboardFlow.Api.Modules.UsersAndAccess.Domain.PasswordResetToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("RequestedByAdmin")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("RequestedByAdminId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("UsedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("PasswordResetTokens", (string)null);
+                });
+
             modelBuilder.Entity("OnboardFlow.Api.Modules.UsersAndAccess.Domain.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -842,12 +882,19 @@ namespace OnboardFlow.Api.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(true);
 
+                    b.Property<DateTime?>("PasswordChangedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("Role")
                         .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("SecurityStamp")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
@@ -1066,6 +1113,17 @@ namespace OnboardFlow.Api.Migrations
                     b.Navigation("ChecklistItem");
 
                     b.Navigation("OnboardingCase");
+                });
+
+            modelBuilder.Entity("OnboardFlow.Api.Modules.UsersAndAccess.Domain.PasswordResetToken", b =>
+                {
+                    b.HasOne("OnboardFlow.Api.Modules.UsersAndAccess.Domain.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("OnboardFlow.Api.Modules.UsersAndAccess.Domain.User", b =>

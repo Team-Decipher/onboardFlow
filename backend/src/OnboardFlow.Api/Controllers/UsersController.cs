@@ -10,6 +10,7 @@ using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Data;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.DTOs;
+using OnboardFlow.Api.Modules.UsersAndAccess.Services;
 
 namespace OnboardFlow.Api.Controllers;
 
@@ -310,6 +311,43 @@ public class UsersController : ControllerBase
             CreatedAtUtc = user.CreatedAtUtc,
             UpdatedAtUtc = user.UpdatedAtUtc
         });
+    }
+
+    /// <summary>
+    /// POST /api/users/{id}/reset-password
+    /// Sends a password reset email to an active user (Administrator only).
+    /// </summary>
+    [HttpPost("{id:guid}/reset-password")]
+    public async Task<IActionResult> SendPasswordReset(
+        Guid id,
+        [FromServices] IPasswordResetService passwordResetService,
+        CancellationToken cancellationToken)
+    {
+        var adminId = User.FindFirstValue("userId") ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var adminEmail = User.FindFirstValue(ClaimTypes.Email) ?? User.FindFirstValue("email");
+        var adminRole = User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role") ?? AppRoles.Administrator;
+
+        var result = await passwordResetService.SendAdminPasswordResetAsync(
+            id,
+            adminId,
+            adminEmail,
+            adminRole,
+            cancellationToken);
+
+        if (!result.Succeeded)
+        {
+            return result.FailureReason switch
+            {
+                AdminResetFailureReason.UserNotFound => NotFound(new { message = result.ErrorMessage }),
+                AdminResetFailureReason.UserDeactivated => BadRequest(new { message = result.ErrorMessage }),
+                AdminResetFailureReason.EmailDeliveryFailed => StatusCode(
+                    StatusCodes.Status503ServiceUnavailable,
+                    new { message = result.ErrorMessage }),
+                _ => BadRequest(new { message = result.ErrorMessage })
+            };
+        }
+
+        return Ok(new { message = "Password reset instructions sent." });
     }
 
     /// <summary>

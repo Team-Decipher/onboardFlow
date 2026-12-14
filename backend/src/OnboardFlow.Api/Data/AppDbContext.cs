@@ -17,6 +17,7 @@ public class AppDbContext : DbContext
 
     public DbSet<DbHealthCheck> HealthChecks => Set<DbHealthCheck>();
     public DbSet<User> Users => Set<User>();
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<UserClientOrganisation> ClientOrganisations => Set<UserClientOrganisation>();
     public DbSet<AuditEntry> AuditLogs => Set<AuditEntry>();
     public DbSet<ClientType> ClientTypes => Set<ClientType>();
@@ -46,11 +47,28 @@ public class AppDbContext : DbContext
             entity.Property(u => u.FullName).IsRequired().HasMaxLength(256);
             entity.Property(u => u.Role).IsRequired().HasMaxLength(64);
             entity.Property(u => u.IsActive).HasDefaultValue(true);
+            entity.Property(u => u.SecurityStamp).HasMaxLength(64);
 
             entity.HasOne(u => u.ClientOrganisation)
                   .WithMany(o => o.Users)
                   .HasForeignKey(u => u.ClientOrganisationId)
                   .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // PasswordResetToken configuration
+        modelBuilder.Entity<PasswordResetToken>(entity =>
+        {
+            entity.ToTable("PasswordResetTokens");
+            entity.HasKey(t => t.Id);
+            entity.Property(t => t.TokenHash).IsRequired().HasMaxLength(64);
+            entity.HasIndex(t => t.TokenHash).IsUnique();
+            entity.HasIndex(t => t.UserId);
+            entity.Property(t => t.RequestedByAdminId).HasMaxLength(128);
+
+            entity.HasOne(t => t.User)
+                  .WithMany()
+                  .HasForeignKey(t => t.UserId)
+                  .OnDelete(DeleteBehavior.Cascade);
         });
 
         // ClientOrganisation configuration

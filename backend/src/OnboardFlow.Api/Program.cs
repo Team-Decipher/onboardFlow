@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using System.Threading.RateLimiting;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -7,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using OnboardFlow.Api.Common.Authorization;
+using OnboardFlow.Api.Common.Email;
 using OnboardFlow.Api.Data;
 using OnboardFlow.Api.Models;
 using FluentValidation;
@@ -30,7 +32,9 @@ using OnboardFlow.Api.Modules.Documents.Contracts;
 using OnboardFlow.Api.Modules.Documents.Infrastructure;
 using OnboardFlow.Api.Modules.Onboarding.Services;
 using OnboardFlow.Api.Modules.UsersAndAccess.Authorization;
+using OnboardFlow.Api.Modules.UsersAndAccess.DTOs;
 using OnboardFlow.Api.Modules.UsersAndAccess.Services;
+using OnboardFlow.Api.Modules.UsersAndAccess.Validators;
 using Organisation = OnboardFlow.Api.Models.ClientOrganisation;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -46,6 +50,35 @@ builder.Services.AddScoped<IChecklistApprovalWorkflowService, ChecklistApprovalW
 builder.Services.AddScoped<IChecklistTemplateService, ChecklistTemplateService>();
 builder.Services.AddScoped<IPasswordHasher, Sha256PasswordHasher>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddOptions<BrevoOptions>()
+    .Bind(builder.Configuration.GetSection(BrevoOptions.SectionName));
+builder.Services.AddHttpClient<IEmailService, BrevoEmailService>((sp, client) =>
+{
+    var brevoOpts = sp.GetRequiredService<IOptions<BrevoOptions>>().Value;
+    var baseUrl = string.IsNullOrWhiteSpace(brevoOpts.ApiBaseUrl)
+        ? "https://api.brevo.com/v3/"
+        : brevoOpts.ApiBaseUrl.TrimEnd('/') + "/";
+    client.BaseAddress = new Uri(baseUrl, UriKind.Absolute);
+});
+builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
+builder.Services.AddScoped<IValidator<ForgotPasswordRequest>, ForgotPasswordRequestValidator>();
+builder.Services.AddScoped<IValidator<ValidateResetTokenRequest>, ValidateResetTokenRequestValidator>();
+builder.Services.AddScoped<IValidator<ResetPasswordRequest>, ResetPasswordRequestValidator>();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("PasswordResetPolicy", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+});
 builder.Services.AddScoped<IOnboardingCaseService, OnboardingCaseService>();
 builder.Services.AddScoped<ICaseRepository, CaseRepository>();
 builder.Services.AddScoped<ICaseQueryService, CaseQueryService>();
@@ -380,6 +413,7 @@ else
 }
 
 app.UseCors();
+app.UseRateLimiter();
 
 // Authentication MUST be before Authorization!
 app.UseAuthentication();

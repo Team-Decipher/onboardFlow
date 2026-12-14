@@ -125,12 +125,20 @@ export default function ClientLoginPage() {
             </div>
 
             <div>
-              <label
-                htmlFor="client-password"
-                className="mb-1 block text-sm font-medium text-slate-700"
-              >
-                Password
-              </label>
+              <div className="mb-1 flex items-center justify-between">
+                <label
+                  htmlFor="client-password"
+                  className="text-sm font-medium text-slate-700"
+                >
+                  Password
+                </label>
+                <Link
+                  href="/forgot-password?from=client"
+                  className="text-xs text-teal-700 hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <input
                 id="client-password"
                 type="password"

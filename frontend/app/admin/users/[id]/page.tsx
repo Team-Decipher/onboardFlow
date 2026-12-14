@@ -21,6 +21,7 @@ function ManageUserContent() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSendingReset, setIsSendingReset] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -151,6 +152,43 @@ function ManageUserContent() {
       setErrorMessage("Network error: Could not reach backend API.");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleSendPasswordReset = async () => {
+    if (!isActive || isSendingReset) return;
+
+    const token = localStorage.getItem("onboardflow_token");
+    if (!token) {
+      setErrorMessage("Your session has expired. Please sign in again.");
+      return;
+    }
+
+    setIsSendingReset(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const res = await fetch(
+        `${apiUrl}/api/users/${encodeURIComponent(userId)}/reset-password`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      const data = await res.json().catch(() => null);
+      if (res.ok) {
+        setSuccessMessage(data?.message || "Password reset instructions sent.");
+      } else {
+        setErrorMessage(data?.message || "Failed to send password reset instructions.");
+      }
+    } catch {
+      setErrorMessage("Network error: Could not reach backend API.");
+    } finally {
+      setIsSendingReset(false);
     }
   };
 
@@ -289,10 +327,16 @@ function ManageUserContent() {
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => setSuccessMessage("Password reset instructions sent.")}
-                    className="py-2 px-3.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+                    onClick={handleSendPasswordReset}
+                    disabled={!isActive || isSendingReset || isSaving}
+                    title={
+                      !isActive
+                        ? "Activate this user account before sending a password reset."
+                        : undefined
+                    }
+                    className="py-2 px-3.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    Send password reset
+                    {isSendingReset ? "Sending reset..." : "Send password reset"}
                   </button>
 
                   <button

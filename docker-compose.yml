@@ -57,6 +57,10 @@ services:
       AzureStorage__ContainerName: documents
       Jwt__Key: ${JWT_KEY}
       Brevo__ApiKey: ${BREVO_API_KEY:-}
+      Brevo__SenderEmail: ${BREVO_SENDER_EMAIL:-noreply@onboardflow.app}
+      Brevo__SenderName: ${BREVO_SENDER_NAME:-OnboardFlow}
+      Brevo__ApiBaseUrl: ${BREVO_API_BASE_URL:-https://api.brevo.com/v3/}
+      App__FrontendUrl: http://localhost:${FRONTEND_PORT:-3000}
       Cors__AllowedOrigins__0: http://localhost:${FRONTEND_PORT:-3000}
     command:
       - dotnet
