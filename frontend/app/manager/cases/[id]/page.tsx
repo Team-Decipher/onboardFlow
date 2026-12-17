@@ -22,7 +22,12 @@ import {
   isNonPendingItemStatus,
 } from "@/features/approvals/components/ReassignPendingReviewCard";
 
+import { useAuth } from "@/features/auth/hooks/useAuth";
+import { DeleteDocumentButton } from "@/features/documents/components/DeleteDocumentButton";
+
 function CaseDetailContent() {
+  const { user } = useAuth();
+  const canDelete = user?.role === "Administrator" || user?.role === "OnboardingManager";
   const router = useRouter();
   const params = useParams();
   const caseId = params?.id as string;
@@ -180,7 +185,7 @@ function CaseDetailContent() {
                   <div
                     className="bg-[#0b7c74] h-2 rounded-full transition-all duration-500"
                     style={{
-                      width: `${Math.min(100, Math.max(5, caseData.progressPercentage))}%`,
+                      width: `${Math.min(100, Math.max(0, caseData.progressPercentage))}%`,
                     }}
                   />
                 </div>
@@ -370,6 +375,20 @@ function CaseDetailContent() {
                                         caseId={caseData.id}
                                         documentId={item.documentId}
                                         fileName={item.uploadedFileName || item.documentName}
+                                      />
+                                    )}
+                                    {canDelete && item.documentId && (
+                                      <DeleteDocumentButton
+                                        caseId={caseData.id}
+                                        documentId={item.documentId}
+                                        name={item.uploadedFileName || item.documentName}
+                                        onDeleted={() => {
+                                          setLoading(true);
+                                          setRoutingWarningNotice(null);
+                                          setActionNotice("Document deleted. Item status reset to Not uploaded.");
+                                          setReloadNonce((n) => n + 1);
+                                          setTimeout(() => setActionNotice(null), 5000);
+                                        }}
                                       />
                                     )}
                                     <ItemActionCell

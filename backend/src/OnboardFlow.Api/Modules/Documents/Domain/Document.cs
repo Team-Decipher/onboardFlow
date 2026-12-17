@@ -12,6 +12,10 @@ public class Document
     public Guid CaseId { get; set; }
     public Guid ChecklistItemId { get; set; }
     public Guid CreatedBy { get; set; }
+    public bool IsDeleted { get; set; }
+    public string? DeletedReason { get; set; }
+    public Guid? DeletedByUserId { get; set; }
+    public DateTime? DeletedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public ICollection<DocumentVersion> Versions { get; set; } = new List<DocumentVersion>();

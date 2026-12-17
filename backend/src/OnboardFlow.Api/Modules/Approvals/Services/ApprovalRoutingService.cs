@@ -480,6 +480,10 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
             domainItemsById.TryGetValue(itemDto.Id, out var domainItem);
             docsByItemId.TryGetValue(itemDto.Id, out var docMeta);
             stepsByItemId.TryGetValue(itemDto.Id, out var itemSteps);
+            if (docMeta is not null)
+                itemSteps = itemSteps?.Where(s => s.DocumentId == null || s.DocumentId == docMeta.DocumentId).ToList();
+            else if (itemDto.Status == OnboardingItemStatuses.NotUploaded)
+                itemSteps = null;
 
             var activeStep = itemSteps?.FirstOrDefault(s =>
                 (s.Status == ApprovalStepStatus.Pending || s.Status == ApprovalStepStatus.Approved) &&

@@ -27,6 +27,17 @@ public sealed class DocumentsController : ControllerBase
         _documentService = documentService;
     }
 
+    [HttpDelete("api/cases/{caseId:guid}/documents/{documentId:guid}")]
+    [Authorize(Roles = $"{AppRoles.Administrator},{AppRoles.OnboardingManager}")]
+    public async Task<IActionResult> Delete(Guid caseId, Guid documentId,
+        [FromBody] DeleteDocumentRequest request, [FromServices] DocumentDeletionService deletion,
+        CancellationToken ct)
+    {
+        var result = await deletion.DeleteAsync(caseId, documentId, request, ct);
+        return result.IsSuccess ? Ok(result.Value)
+            : ToProblemResult(result.StatusCode, result.ErrorCode, result.ErrorTitle, result.ErrorDetail);
+    }
+
     [HttpGet("api/documents/allowed-types")]
     [ProducesResponseType(typeof(AllowedFileTypesPolicyDto), StatusCodes.Status200OK)]
     public ActionResult<AllowedFileTypesPolicyDto> GetAllowedTypes() =>

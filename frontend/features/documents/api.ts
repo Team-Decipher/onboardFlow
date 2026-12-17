@@ -17,6 +17,27 @@ const getToken = () =>
     ? localStorage.getItem("onboardflow_token")
     : null;
 
+export async function deleteDocument(caseId: string, documentId: string, reason: string) {
+  const token = getToken();
+  const response = await fetch(
+    `${getApiUrl()}/api/cases/${encodeURIComponent(caseId)}/documents/${encodeURIComponent(documentId)}`,
+    {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ reason: reason.trim() }),
+    }
+  );
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null);
+    throw new Error(problem?.detail || (response.status === 403
+      ? "You do not have permission to delete documents."
+      : "Could not delete the document. Please try again."));
+  }
+}
+
 export function mapDocumentErrorMessage(
   code?: string,
   serverDetail?: string,

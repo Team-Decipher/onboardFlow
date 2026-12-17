@@ -6,6 +6,7 @@ namespace OnboardFlow.Api.Modules.Onboarding.Domain;
 public static class OnboardingItemStatuses
 {
     public const string Missing = "Missing";
+    public const string NotUploaded = "Not uploaded";
     public const string Submitted = "Submitted";
     public const string InReview = "In review";
     public const string NeedsCorrection = "Needs correction";
