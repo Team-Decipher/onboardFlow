@@ -40,6 +40,11 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
         RouteDocumentCommand command,
         CancellationToken ct = default)
     {
+        await using var tx = _context.Database.IsRelational()
+            ? await _context.Database.BeginTransactionAsync(ct) : null;
+        if (tx is not null)
+            await _context.LockCaseAndItemAsync(command.CaseId, command.ChecklistItemId, ct);
+
         var item = await _context.OnboardingCaseItems
             .Include(i => i.OnboardingCase)
             .Include(i => i.AssignedReviewer)
@@ -63,9 +68,19 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
         var versionNumber = command.DocumentVersionNumber;
         var fileName = command.UploadedFileName;
 
-        if ((!docId.HasValue || !versionId.HasValue || string.IsNullOrWhiteSpace(fileName)) && _documentReader is not null)
+        if (_documentReader is not null)
         {
             var docMeta = await _documentReader.GetDocumentForItemAsync(command.CaseId, command.ChecklistItemId, ct);
+            // An upload callback can arrive after deletion or a subsequent re-upload.
+            if (tx is not null && ((docId.HasValue && docId != docMeta?.DocumentId) ||
+                (versionId.HasValue && versionId != docMeta?.CurrentVersionId)))
+            {
+                return new RouteDocumentResult
+                {
+                    Found = true, HasDocument = false, Routed = false, Status = item.Status,
+                    Warning = "This submission is no longer current. Refresh the case before routing."
+                };
+            }
             if (docMeta is not null)
             {
                 docId ??= docMeta.DocumentId;
@@ -134,6 +149,7 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
                 if (fileNameSynced || statusUpdated)
                 {
                     await _context.SaveChangesAsync(ct);
+                    if (tx is not null) await tx.CommitAsync(ct);
                 }
 
                 return new RouteDocumentResult
@@ -186,6 +202,7 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
                 if (fileNameSynced || statusUpdated)
                 {
                     await _context.SaveChangesAsync(ct);
+                    if (tx is not null) await tx.CommitAsync(ct);
                 }
 
                 return new RouteDocumentResult
@@ -293,9 +310,8 @@ public sealed class ApprovalRoutingService : IApprovalRoutingService
                 Details = $"Routed '{item.DocumentName}' (v{resolvedVersionNumber}) for case {caseRef} — {stepLabel} to reviewer '{reviewer.FullName}' (due: {dueDateText})."
             };
 
-            if (_context.Database.IsRelational())
+            if (tx is not null)
             {
-                await using var tx = await _context.Database.BeginTransactionAsync(ct);
                 try
                 {
                     await PersistRoutingTransactionAsync(item, reviewer.FullName, workflowRun, approvalStep, auditEntry, now, ct);

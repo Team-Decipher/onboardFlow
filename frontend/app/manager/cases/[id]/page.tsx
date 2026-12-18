@@ -36,7 +36,17 @@ function CaseDetailContent() {
   const [activeTab, setActiveTab] = useState<"documents" | "timeline" | "activity">("documents");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionNotice, updateActionNotice] = useState<string | null>(null);
+  const noticeTimer = React.useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+
+  function setActionNotice(message: string | null, duration?: number) {
+    window.clearTimeout(noticeTimer.current);
+    updateActionNotice(message);
+    if (duration) {
+      noticeTimer.current = window.setTimeout(() => updateActionNotice(null), duration);
+    }
+  }
   const [routingWarningNotice, setRoutingWarningNotice] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -110,16 +120,12 @@ function CaseDetailContent() {
 
   const handleDocumentAction = (item: OnboardingCaseItem) => {
     if (item.status === "Approved" || item.status === "In review") {
-      setActionNotice(`Viewing submitted document: ${item.uploadedFileName || item.documentName}`);
+      setActionNotice(`Viewing submitted document: ${item.uploadedFileName || item.documentName}`, 4000);
     } else if (item.status === "Needs correction") {
-      setActionNotice(`Document replacement requested for: ${item.documentName}`);
+      setActionNotice(`Document replacement requested for: ${item.documentName}`, 4000);
     } else {
-      setActionNotice(`Document upload dialog initialized for: ${item.documentName}`);
+      setActionNotice(`Document upload dialog initialized for: ${item.documentName}`, 4000);
     }
-
-    setTimeout(() => {
-      setActionNotice(null);
-    }, 4000);
   };
 
   const clientName = caseData?.clientOrganisation?.name || "Client Details";
@@ -385,9 +391,8 @@ function CaseDetailContent() {
                                         onDeleted={() => {
                                           setLoading(true);
                                           setRoutingWarningNotice(null);
-                                          setActionNotice("Document deleted. Item status reset to Not uploaded.");
+                                          setActionNotice("Document deleted. Item status reset to Not uploaded.", 5000);
                                           setReloadNonce((n) => n + 1);
-                                          setTimeout(() => setActionNotice(null), 5000);
                                         }}
                                       />
                                     )}

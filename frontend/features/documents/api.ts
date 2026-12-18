@@ -31,10 +31,10 @@ export async function deleteDocument(caseId: string, documentId: string, reason:
     }
   );
   if (!response.ok) {
+    if (response.status === 401) throw new Error("Your session has expired. Please sign in again.");
+    if (response.status === 403) throw new Error("You do not have permission to delete documents.");
     const problem = await response.json().catch(() => null);
-    throw new Error(problem?.detail || (response.status === 403
-      ? "You do not have permission to delete documents."
-      : "Could not delete the document. Please try again."));
+    throw new Error(problem?.detail || "Could not delete the document. Please try again.");
   }
 }
 

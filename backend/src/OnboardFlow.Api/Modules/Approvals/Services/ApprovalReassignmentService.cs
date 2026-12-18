@@ -7,6 +7,7 @@ using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Approvals.DTOs;
 using OnboardFlow.Api.Modules.Approvals.Repositories;
+using OnboardFlow.Api.Modules.Onboarding.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 
 namespace OnboardFlow.Api.Modules.Approvals.Services;
@@ -32,7 +33,8 @@ public sealed class ApprovalReassignmentService : IApprovalReassignmentService
         "Rejected",
         "Completed",
         "Complete",
-        "Missing",
+        OnboardingItemStatuses.Missing,
+        OnboardingItemStatuses.NotUploaded,
         "Needs correction",
         "NeedsCorrection",
         "Skipped",

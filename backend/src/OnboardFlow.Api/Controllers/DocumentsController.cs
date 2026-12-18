@@ -29,6 +29,12 @@ public sealed class DocumentsController : ControllerBase
 
     [HttpDelete("api/cases/{caseId:guid}/documents/{documentId:guid}")]
     [Authorize(Roles = $"{AppRoles.Administrator},{AppRoles.OnboardingManager}")]
+    [ProducesResponseType(typeof(DeletedDocumentDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Delete(Guid caseId, Guid documentId,
         [FromBody] DeleteDocumentRequest request, [FromServices] DocumentDeletionService deletion,
         CancellationToken ct)

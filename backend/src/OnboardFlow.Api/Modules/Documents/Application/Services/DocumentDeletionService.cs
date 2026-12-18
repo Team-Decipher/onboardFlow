@@ -1,6 +1,7 @@
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Data;
 using OnboardFlow.Api.Modules.Approvals.Domain;
@@ -29,12 +30,14 @@ public sealed class DocumentDeletionService(
     AppDbContext app, ICurrentUser user, IValidator<DeleteDocumentRequest> validator)
 {
     public async Task<DocumentOperationResult<DeletedDocumentDto>> DeleteAsync(
-        Guid caseId, Guid documentId, DeleteDocumentRequest request, CancellationToken ct)
+        Guid caseId, Guid documentId, DeleteDocumentRequest? request, CancellationToken ct)
     {
-        if (user.UserId is not Guid actor ||
-            !(user.IsInRole(AppRoles.Administrator) || user.IsInRole(AppRoles.OnboardingManager)))
+        if (user.UserId is not Guid actor)
+            return DocumentOperationResult<DeletedDocumentDto>.Fail(401, null, "Unauthorized", "Authentication is required.");
+        if (!(user.IsInRole(AppRoles.Administrator) || user.IsInRole(AppRoles.OnboardingManager)))
             return DocumentOperationResult<DeletedDocumentDto>.Fail(403, null, "Forbidden", "Deletion is not permitted.");
 
+        request ??= new(null);
         request = request with { Reason = request.Reason?.Trim() };
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid)
@@ -49,12 +52,43 @@ public sealed class DocumentDeletionService(
 
         var document = await docs.Documents.Include(d => d.Versions.OrderByDescending(v => v.VersionNumber).Take(1))
             .SingleOrDefaultAsync(d => d.Id == documentId && d.CaseId == caseId, ct);
-        var item = document is null ? null : await app.OnboardingCaseItems.SingleOrDefaultAsync(
+        if (document is not null)
+            await app.LockCaseAndItemAsync(caseId, document.ChecklistItemId, ct);
+        var item = document is null ? null : await app.OnboardingCaseItems.Include(i => i.OnboardingCase).SingleOrDefaultAsync(
             i => i.Id == document.ChecklistItemId && i.OnboardingCaseId == caseId, ct);
         if (document is null || item is null)
             return DocumentOperationResult<DeletedDocumentDto>.Fail(404, "document_not_found", "Not Found", "Document not found.");
 
+        var identity = await app.Users.Where(u => u.Id == actor)
+            .Select(u => new { u.FullName, u.Email }).SingleOrDefaultAsync(ct);
+        if (identity is null)
+            return DocumentOperationResult<DeletedDocumentDto>.Fail(401, null, "Unauthorized", "User account not found.");
+
+        // Decisions lock the step first. Never wait for that lock while holding the case.
+        List<ApprovalStep> pending;
+        try
+        {
+            pending = await app.ApprovalSteps.FromSqlInterpolated($"""
+                SELECT * FROM "ApprovalSteps"
+                WHERE "CaseChecklistItemId" = {item.Id} AND "Status" = 'Pending'
+                  AND ("DocumentId" = {documentId} OR "DocumentId" IS NULL)
+                FOR UPDATE NOWAIT
+                """).ToListAsync(ct);
+        }
+        catch (Exception ex) when (ex.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable })
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            return DocumentOperationResult<DeletedDocumentDto>.Fail(409, "document_changed", "Conflict",
+                "This submission is being reviewed. Refresh the case and try again.");
+        }
+
         var now = DateTime.UtcNow;
+        if (item.IsRequired && item.OnboardingCase is { } parent &&
+            string.Equals(parent.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            parent.Status = "In review";
+            parent.UpdatedAtUtc = now;
+        }
         document.IsDeleted = true;
         document.DeletedAt = now;
         document.DeletedByUserId = actor;
@@ -64,8 +98,6 @@ public sealed class DocumentDeletionService(
         item.UploadedFileName = null;
         item.Status = OnboardingItemStatuses.NotUploaded;
         item.UpdatedAtUtc = now;
-        var pending = await app.ApprovalSteps.Where(s => s.CaseChecklistItemId == item.Id &&
-            s.Status == ApprovalStepStatus.Pending && (s.DocumentId == documentId || s.DocumentId == null)).ToListAsync(ct);
         foreach (var step in pending)
         {
             step.Status = ApprovalStepStatus.Cancelled;
@@ -73,16 +105,14 @@ public sealed class DocumentDeletionService(
             step.RowVersion = Guid.NewGuid();
         }
 
+        var fileName = document.Versions.FirstOrDefault()?.OriginalFileName ?? item.DocumentName;
         app.AuditLogs.Add(new AuditEntry
         {
             Action = "DocumentDeleted", ActorId = actor.ToString(), RelatedCaseId = caseId,
+            ActorName = identity.FullName, ActorEmail = identity.Email,
             ActorRole = user.IsInRole(AppRoles.Administrator) ? AppRoles.Administrator : AppRoles.OnboardingManager,
             TargetEntity = nameof(Document), TargetId = documentId.ToString(), TimestampUtc = now,
-            Details = System.Text.Json.JsonSerializer.Serialize(new
-            {
-                FileName = document.Versions.FirstOrDefault()?.OriginalFileName ?? item.DocumentName,
-                request.Reason
-            })
+            Details = $"Deleted '{fileName}' from '{item.DocumentName}'. Reason: {request.Reason}"
         });
 
         try
@@ -93,6 +123,7 @@ public sealed class DocumentDeletionService(
         }
         catch (DbUpdateConcurrencyException)
         {
+            await tx.RollbackAsync(CancellationToken.None);
             return DocumentOperationResult<DeletedDocumentDto>.Fail(409, "document_changed", "Conflict",
                 "The submission changed. Refresh the case and try again.");
         }
