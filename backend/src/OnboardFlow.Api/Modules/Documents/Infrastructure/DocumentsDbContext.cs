@@ -29,12 +29,18 @@ public class DocumentsDbContext : DbContext
             entity.Property(d => d.CreatedBy).HasColumnName("created_by").IsRequired();
             entity.Property(d => d.CreatedAt).HasColumnName("created_at").IsRequired();
 
-            entity.HasIndex(d => new { d.CaseId, d.ChecklistItemId }).IsUnique();
+            entity.Property(d => d.IsDeleted).HasColumnName("is_deleted").HasDefaultValue(false).IsConcurrencyToken();
+            entity.Property(d => d.DeletedReason).HasColumnName("deleted_reason").HasMaxLength(500);
+            entity.Property(d => d.DeletedByUserId).HasColumnName("deleted_by_user_id");
+            entity.Property(d => d.DeletedAt).HasColumnName("deleted_at");
+            entity.HasQueryFilter(d => !d.IsDeleted);
+            entity.HasIndex(d => new { d.CaseId, d.ChecklistItemId }).IsUnique().HasFilter("NOT is_deleted");
         });
 
         modelBuilder.Entity<DocumentVersion>(entity =>
         {
             entity.ToTable("document_versions");
+            entity.HasQueryFilter(v => !v.Document!.IsDeleted);
             entity.HasKey(v => v.Id);
 
             entity.Property(v => v.Id).HasColumnName("id");

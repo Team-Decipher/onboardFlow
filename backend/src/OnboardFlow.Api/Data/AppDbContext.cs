@@ -15,6 +15,16 @@ public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
+    // Routing and deletion serialize on the case and item before reading submission state.
+    internal async Task LockCaseAndItemAsync(Guid caseId, Guid itemId, CancellationToken ct)
+    {
+        if (!Database.IsNpgsql()) return;
+        await Database.ExecuteSqlInterpolatedAsync(
+            $"""SELECT "Id" FROM "OnboardingCases" WHERE "Id" = {caseId} FOR UPDATE""", ct);
+        await Database.ExecuteSqlInterpolatedAsync(
+            $"""SELECT "Id" FROM "OnboardingCaseItems" WHERE "Id" = {itemId} AND "OnboardingCaseId" = {caseId} FOR UPDATE""", ct);
+    }
+
     public DbSet<DbHealthCheck> HealthChecks => Set<DbHealthCheck>();
     public DbSet<User> Users => Set<User>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
