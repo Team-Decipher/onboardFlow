@@ -128,6 +128,8 @@ builder.Services.AddScoped<IApprovalReassignmentRepository, ApprovalReassignment
 builder.Services.AddScoped<IApprovalReassignmentService, ApprovalReassignmentService>();
 builder.Services.AddScoped<IDocumentApprovalRouter, DocumentApprovalRouterAdapter>();
 builder.Services.AddScoped<IDocumentService, DocumentService>();
+builder.Services.AddScoped<DocumentDeletionService>();
+builder.Services.AddScoped<IValidator<DeleteDocumentRequest>, DeleteDocumentValidator>();
 builder.Services.AddScoped<HardRequestLimitFilter>();
 
 // Database connection

@@ -51,10 +51,10 @@ export function StatusBadge({ status }: { status: string }) {
     );
   }
 
-  if (norm === "missing") {
+  if (norm === "missing" || norm === "not uploaded") {
     return (
       <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-medium bg-[#f1f5f9] text-[#64748b]">
-        Missing
+        {norm === "missing" ? "Missing" : "Not uploaded"}
       </span>
     );
   }

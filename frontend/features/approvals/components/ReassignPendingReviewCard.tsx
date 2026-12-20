@@ -25,6 +25,7 @@ const NON_PENDING_ITEM_STATUSES = new Set([
   "completed",
   "complete",
   "missing",
+  "not uploaded",
   "needs correction",
   "needscorrection",
   "skipped",
