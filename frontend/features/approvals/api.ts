@@ -10,6 +10,7 @@ import {
   ReturnForCorrectionResponse,
   ReviewerQueueResponse,
   ReviewTaskDetail,
+  SetStepDueDateResponse,
 } from "./types";
 
 const getApiUrl = () => process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
@@ -94,6 +95,7 @@ export async function getMyReviewQueue(params?: {
     {
       method: "GET",
       headers: buildAuthHeaders(),
+      cache: "no-store",
     }
   );
 
@@ -116,6 +118,7 @@ export async function getReviewTaskDetail(
     {
       method: "GET",
       headers: buildAuthHeaders(),
+      cache: "no-store",
     }
   );
 
@@ -339,5 +342,51 @@ export async function updateChecklistItemApprovalWorkflow(
     data: res.ok ? (payload as ChecklistItemApprovalWorkflow) : null,
     message,
     errors,
+  };
+}
+
+export async function setApprovalStepDueDate(
+  stepId: string,
+  dueDate: string
+): Promise<ApiResult<SetStepDueDateResponse>> {
+  const res = await fetch(
+    `${getApiUrl()}/api/approval-steps/${encodeURIComponent(stepId)}/due-date`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        ...buildAuthHeaders(),
+      },
+      cache: "no-store",
+      body: JSON.stringify({ dueDate }),
+    }
+  );
+
+  const payload = await res.json().catch(() => null);
+  const parsed = !res.ok ? extractErrorMessage(payload) : {};
+  let message = parsed.message;
+
+  if (!res.ok && !message) {
+    if (res.status === 401) {
+      message = "Your session has expired. Please sign in again.";
+    } else if (res.status === 403) {
+      message = "You do not have permission to change approval due dates.";
+    } else if (res.status === 404) {
+      message = "The selected approval step was not found.";
+    } else if (res.status === 409) {
+      message = "This approval step cannot be updated because it is no longer pending or was modified concurrently.";
+    } else if (res.status === 400) {
+      message = "Please choose a valid future due date.";
+    } else {
+      message = `Unable to update due date (${res.status}).`;
+    }
+  }
+
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: res.ok ? (payload as SetStepDueDateResponse) : null,
+    message,
+    errors: parsed.errors,
   };
 }

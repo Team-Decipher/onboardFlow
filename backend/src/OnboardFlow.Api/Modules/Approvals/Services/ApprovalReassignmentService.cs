@@ -7,7 +7,6 @@ using OnboardFlow.Api.Common.Authorization;
 using OnboardFlow.Api.Modules.Approvals.Domain;
 using OnboardFlow.Api.Modules.Approvals.DTOs;
 using OnboardFlow.Api.Modules.Approvals.Repositories;
-using OnboardFlow.Api.Modules.Onboarding.Domain;
 using OnboardFlow.Api.Modules.UsersAndAccess.Domain;
 
 namespace OnboardFlow.Api.Modules.Approvals.Services;
@@ -17,30 +16,6 @@ namespace OnboardFlow.Api.Modules.Approvals.Services;
 /// </summary>
 public sealed class ApprovalReassignmentService : IApprovalReassignmentService
 {
-    private static readonly HashSet<string> ReassignablePendingStatuses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Pending",
-        "Pending review",
-        "PendingReview",
-        "In review",
-        "InReview",
-        "Overdue"
-    };
-
-    private static readonly HashSet<string> NonPendingFinalizedStatuses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Approved",
-        "Rejected",
-        "Completed",
-        "Complete",
-        OnboardingItemStatuses.Missing,
-        OnboardingItemStatuses.NotUploaded,
-        "Needs correction",
-        "NeedsCorrection",
-        "Skipped",
-        "Reassigned"
-    };
-
     private readonly IApprovalReassignmentRepository _repository;
     private readonly TimeProvider _timeProvider;
 
@@ -189,7 +164,7 @@ public sealed class ApprovalReassignmentService : IApprovalReassignmentService
             };
         }
 
-        if (!IsReassignableStep(step))
+        if (!ApprovalStepStateHelper.IsPendingMutableStep(step))
         {
             return ConflictResult($"Only Pending approval steps can be reassigned. Current status is '{step.Status}'.");
         }
@@ -215,23 +190,6 @@ public sealed class ApprovalReassignmentService : IApprovalReassignmentService
         }
 
         return null;
-    }
-
-    private static bool IsReassignableStep(ApprovalStep step)
-    {
-        if (!ReassignablePendingStatuses.Contains(step.Status.ToString()))
-        {
-            return false;
-        }
-
-        if (step.CaseChecklistItem is not null &&
-            !string.IsNullOrWhiteSpace(step.CaseChecklistItem.Status) &&
-            NonPendingFinalizedStatuses.Contains(step.CaseChecklistItem.Status.Trim()))
-        {
-            return false;
-        }
-
-        return true;
     }
 
     private Task AddReassignmentAuditAsync(

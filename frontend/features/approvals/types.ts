@@ -185,3 +185,12 @@ export interface ChecklistTemplateItemSummary {
   approvalSteps?: ChecklistItemApprovalStep[];
   approvalStepSummary?: string[];
 }
+
+export interface SetStepDueDateResponse {
+  approvalStepId: string;
+  onboardingCaseId: string;
+  caseChecklistItemId: string;
+  previousDueDate?: string | null;
+  dueDate: string;
+  updatedAtUtc: string;
+}

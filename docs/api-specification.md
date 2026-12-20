@@ -27,3 +27,14 @@ All API endpoints are prefixed with `/api`. Protected routes require a Bearer to
 
 ## 5. Audit & Compliance (`/api/audit`)
 - `GET /api/audit`: Query tamper-evident event log with timestamp, user, and action filters.
+
+## 6. Approval Steps (`/api/approval-steps`)
+- `PUT /api/approval-steps/{stepId}/due-date`: Set or update the due date of a pending approval step (`Administrator` and `OnboardingManager` only).
+  - Request body: `{ "dueDate": "2026-12-20" }` (date part compared against today UTC; stored at UTC midnight).
+  - `200 OK`: Returns `SetApprovalStepDueDateResponseDto` (`approvalStepId`, `onboardingCaseId`, `caseChecklistItemId`, `previousDueDate`, `dueDate`, `updatedAtUtc`).
+  - `400 Bad Request`: Missing/default date, past date, or unchanged date (`{ "message": "..." }`).
+  - `401 Unauthorized`: Authenticated user identity could not be resolved.
+  - `403 Forbidden`: Caller does not have `Administrator` or `OnboardingManager` role.
+  - `404 Not Found`: Approval step not found.
+  - `409 Conflict`: Approval step (or linked checklist item) is no longer pending, or step was modified concurrently.
+  - Audit: Writes `APPROVAL_DUE_DATE_CHANGED` on `ApprovalStep`. Does not modify `CaseChecklistItem.DueDate` or templates.

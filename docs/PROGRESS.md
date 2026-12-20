@@ -20,6 +20,7 @@ Update this file in the same pull request as the work it describes.
 ## Phase 3: Document upload and workflow
 - [ ] Secure Document Upload & Version Retention
 - [ ] Sequential Approval Pipelines & Delegation
+- [x] US-34: Set Approval Due Date (CODWP-108, branch: `feature/CODWP-108-set-approval-due-date`)
 
 ## Phase 4: Notifications (Brevo)
 - [ ] Automated reminders and alert dispatching
@@ -34,3 +35,4 @@ Update this file in the same pull request as the work it describes.
 | 2026-11-17 | US-13: Create Checklist Template | Decipher Group 28 | feature/CODWP-11-us13-create-checklist | POST /api/checklist-templates, admin dashboard, Create modal |
 | 2026-11-17 | US-18: Assign Reviewer to Item | Decipher Group 28 | feature/CODWP-15-us18-assign-reviewer | PUT .../reviewer endpoint, optimistic UI, role-gated |
 | 2026-11-17 | US-19: Set Due Date & Due Days | Decipher Group 28 | feature/CODWP-16-us19-set-due-date | PUT .../due endpoint, DueDays domain property, isOverdue flag, TimeProvider |
+| 2026-12-20 | US-34: Set Approval Due Date | Narangoda | feature/CODWP-108-set-approval-due-date | PUT /api/approval-steps/{stepId}/due-date, SetStepDueDateControl, cache no-store, unit/PG/Vitest tests |

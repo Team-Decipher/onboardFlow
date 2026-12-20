@@ -17,13 +17,16 @@ public sealed class ApprovalStepsController : ControllerBase
 {
     private readonly IApprovalService _approvalService;
     private readonly IApprovalReassignmentService? _reassignmentService;
+    private readonly IApprovalDueDateService? _dueDateService;
 
     public ApprovalStepsController(
         IApprovalService approvalService,
-        IApprovalReassignmentService? reassignmentService = null)
+        IApprovalReassignmentService? reassignmentService = null,
+        IApprovalDueDateService? dueDateService = null)
     {
         _approvalService = approvalService;
         _reassignmentService = reassignmentService;
+        _dueDateService = dueDateService;
     }
 
     /// <summary>
@@ -143,6 +146,61 @@ public sealed class ApprovalStepsController : ControllerBase
             ReassignReviewerOutcome.Succeeded => Ok(result.Response),
             ReassignReviewerOutcome.ValidationFailed => BadRequest(new { message = result.Message }),
             ReassignReviewerOutcome.Conflict => Conflict(new { message = result.Message }),
+            _ => NotFound(new { message = result.Message })
+        };
+    }
+
+    /// <summary>
+    /// PUT /api/approval-steps/{stepId}/due-date
+    /// US-34: Sets or updates the due date for a Pending approval step and writes an audit entry.
+    /// </summary>
+    [HttpPut("api/approval-steps/{stepId:guid}/due-date")]
+    [Authorize(Roles = $"{AppRoles.Administrator},{AppRoles.OnboardingManager}")]
+    [ProducesResponseType(typeof(SetApprovalStepDueDateResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<SetApprovalStepDueDateResponseDto>> SetStepDueDate(
+        Guid stepId,
+        [FromBody] SetApprovalStepDueDateRequestDto? request,
+        CancellationToken ct = default)
+    {
+        if (_dueDateService is null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Due date service is not configured." });
+        }
+
+        if (!TryGetAuthenticatedUserId(out var actorUserId))
+        {
+            return Unauthorized(new { message = "Authenticated user identity could not be resolved." });
+        }
+
+        if (request is null || request.DueDate == default)
+        {
+            return BadRequest(new { message = "A due date must be selected." });
+        }
+
+        var actorName = User?.FindFirstValue(ClaimTypes.Name) ?? User?.FindFirstValue("name");
+        var actorEmail = User?.FindFirstValue(ClaimTypes.Email) ?? User?.FindFirstValue("email");
+        var actorRole = User?.FindFirstValue(ClaimTypes.Role) ?? User?.FindFirstValue("role");
+
+        var command = new SetApprovalStepDueDateCommand(
+            ApprovalStepId: stepId,
+            DueDate: request.DueDate,
+            ActorUserId: actorUserId,
+            ActorName: actorName,
+            ActorEmail: actorEmail,
+            ActorRole: actorRole);
+
+        var result = await _dueDateService.SetDueDateAsync(command, ct);
+
+        return result.Outcome switch
+        {
+            SetApprovalStepDueDateOutcome.Succeeded => Ok(result.Response),
+            SetApprovalStepDueDateOutcome.ValidationFailed => BadRequest(new { message = result.Message }),
+            SetApprovalStepDueDateOutcome.Conflict => Conflict(new { message = result.Message }),
             _ => NotFound(new { message = result.Message })
         };
     }
