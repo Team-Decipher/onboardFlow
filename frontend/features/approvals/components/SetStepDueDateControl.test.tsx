@@ -11,17 +11,10 @@ vi.mock("@/features/auth/hooks/useAuth", () => ({
 
 const request = vi.fn<typeof fetch>();
 
-function formatLocalYmd(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function getRelativeLocalYmd(offsetDays: number): string {
+function getRelativeUtcYmd(offsetDays: number): string {
   const d = new Date();
-  d.setDate(d.getDate() + offsetDays);
-  return formatLocalYmd(d);
+  d.setUTCDate(d.getUTCDate() + offsetDays);
+  return d.toISOString().slice(0, 10);
 }
 
 beforeEach(() => {
@@ -37,6 +30,8 @@ afterEach(() => {
   request.mockReset();
   mockUseAuth.mockReset();
   localStorage.clear();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -48,7 +43,7 @@ describe("SetStepDueDateControl", () => {
         stepId="step-1"
         stepStatus="Pending"
         checklistItemStatus="In review"
-        currentDueDate={getRelativeLocalYmd(5)}
+        currentDueDate={getRelativeUtcYmd(5)}
       />
     );
     expect(container).toBeEmptyDOMElement();
@@ -60,7 +55,7 @@ describe("SetStepDueDateControl", () => {
         stepId="step-1"
         stepStatus="Approved"
         checklistItemStatus="In review"
-        currentDueDate={getRelativeLocalYmd(5)}
+        currentDueDate={getRelativeUtcYmd(5)}
       />
     );
     expect(first.container).toBeEmptyDOMElement();
@@ -71,17 +66,17 @@ describe("SetStepDueDateControl", () => {
         stepId="step-1"
         stepStatus="Pending"
         checklistItemStatus="Approved"
-        currentDueDate={getRelativeLocalYmd(5)}
+        currentDueDate={getRelativeUtcYmd(5)}
       />
     );
     expect(second.container).toBeEmptyDOMElement();
   });
 
-  it("sets min to today and disables Save for empty, unchanged, or past dates", () => {
-    const todayYmd = getRelativeLocalYmd(0);
-    const yesterdayYmd = getRelativeLocalYmd(-1);
-    const currentYmd = getRelativeLocalYmd(5);
-    const nextYmd = getRelativeLocalYmd(8);
+  it("sets min to today (UTC) and disables Save for empty, unchanged, or past dates", () => {
+    const todayYmd = getRelativeUtcYmd(0);
+    const yesterdayYmd = getRelativeUtcYmd(-1);
+    const currentYmd = getRelativeUtcYmd(5);
+    const nextYmd = getRelativeUtcYmd(8);
 
     render(
       <SetStepDueDateControl
@@ -109,9 +104,65 @@ describe("SetStepDueDateControl", () => {
     expect(saveButton).toBeEnabled();
   });
 
+  it.each([
+    {
+      label: "east of UTC (Asia/Colombo, UTC+05:30)",
+      instantIso: "2026-12-20T19:30:00Z",
+      localYear: 2026,
+      localMonthIndex: 11,
+      localDay: 21,
+      utcToday: "2026-12-20",
+      utcYesterday: "2026-12-19",
+    },
+    {
+      label: "west of UTC (America/New_York, UTC-05:00)",
+      instantIso: "2026-12-21T02:00:00Z",
+      localYear: 2026,
+      localMonthIndex: 11,
+      localDay: 20,
+      utcToday: "2026-12-21",
+      utcYesterday: "2026-12-20",
+    },
+  ])(
+    "uses UTC calendar day when browser is $label",
+    ({ instantIso, localYear, localMonthIndex, localDay, utcToday, utcYesterday }) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(instantIso));
+      vi.spyOn(Date.prototype, "getFullYear").mockReturnValue(localYear);
+      vi.spyOn(Date.prototype, "getMonth").mockReturnValue(localMonthIndex);
+      vi.spyOn(Date.prototype, "getDate").mockReturnValue(localDay);
+
+      try {
+        render(
+          <SetStepDueDateControl
+            stepId="step-1"
+            stepStatus="Pending"
+            currentDueDate="2026-12-28T00:00:00Z"
+          />
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Change due date" }));
+
+        const input = screen.getByLabelText("Due date");
+        const saveButton = screen.getByRole("button", { name: "Save" });
+
+        expect(input).toHaveAttribute("min", utcToday);
+
+        fireEvent.change(input, { target: { value: utcToday } });
+        expect(saveButton).toBeEnabled();
+
+        fireEvent.change(input, { target: { value: utcYesterday } });
+        expect(saveButton).toBeDisabled();
+      } finally {
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it("submits the updated date, calls onUpdated, and displays the success message", async () => {
-    const currentYmd = getRelativeLocalYmd(3);
-    const newYmd = getRelativeLocalYmd(10);
+    const currentYmd = getRelativeUtcYmd(3);
+    const newYmd = getRelativeUtcYmd(10);
     const onUpdated = vi.fn();
 
     request.mockResolvedValueOnce(
@@ -165,7 +216,7 @@ describe("SetStepDueDateControl", () => {
     [404, "Approval step was not found."],
     [409, "Only Pending approval steps can have their due date changed."],
   ] as const)("displays the %i API error inline", async (status, apiMessage) => {
-    const newYmd = getRelativeLocalYmd(7);
+    const newYmd = getRelativeUtcYmd(7);
     const onUpdated = vi.fn();
 
     request.mockResolvedValueOnce(Response.json({ message: apiMessage }, { status }));

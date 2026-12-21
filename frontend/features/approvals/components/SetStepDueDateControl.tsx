@@ -18,12 +18,8 @@ export interface SetStepDueDateControlProps {
   onUpdated?: (message: string, response: SetStepDueDateResponse) => void | Promise<void>;
 }
 
-function getTodayLocalYmd(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+export function getTodayUtcYmd(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
 }
 
 function extractDateYmd(iso?: string | null): string {
@@ -60,7 +56,7 @@ export function SetStepDueDateControl({
     return null;
   }
 
-  const todayYmd = getTodayLocalYmd();
+  const todayYmd = getTodayUtcYmd();
   const currentYmd = extractDateYmd(currentDueDate);
   const currentHelperText = currentDueDate
     ? `Currently ${formatShortDate(currentDueDate)}`
