@@ -21,6 +21,8 @@ import {
   isReassignablePendingStatus,
   isNonPendingItemStatus,
 } from "@/features/approvals/components/ReassignPendingReviewCard";
+import { SetStepDueDateControl } from "@/features/approvals/components/SetStepDueDateControl";
+import { formatShortDate } from "@/features/approvals/utils";
 
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { DeleteDocumentButton } from "@/features/documents/components/DeleteDocumentButton";
@@ -369,8 +371,24 @@ function CaseDetailContent() {
                                 </td>
 
                                 {/* Due Date */}
-                                <td className="py-4 px-6 text-xs text-slate-700">
-                                  {item.dueDateDisplay}
+                                <td className="py-4 px-6 text-xs text-slate-700 align-top">
+                                  <div>
+                                    {item.currentApprovalStep?.dueDate
+                                      ? formatShortDate(item.currentApprovalStep.dueDate)
+                                      : item.dueDateDisplay}
+                                  </div>
+                                  {item.currentApprovalStep && (
+                                    <SetStepDueDateControl
+                                      stepId={item.currentApprovalStep.id}
+                                      stepStatus={item.currentApprovalStep.status}
+                                      checklistItemStatus={item.status}
+                                      currentDueDate={item.currentApprovalStep.dueDate}
+                                      onUpdated={(msg) => {
+                                        setActionNotice(msg, 5000);
+                                        setReloadNonce((n) => n + 1);
+                                      }}
+                                    />
+                                  )}
                                 </td>
 
                                 {/* Action */}

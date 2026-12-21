@@ -126,6 +126,8 @@ builder.Services.AddScoped<IApprovalDecisionService, ApprovalDecisionService>();
 builder.Services.AddScoped<IApprovalService, ApprovalService>();
 builder.Services.AddScoped<IApprovalReassignmentRepository, ApprovalReassignmentRepository>();
 builder.Services.AddScoped<IApprovalReassignmentService, ApprovalReassignmentService>();
+builder.Services.AddScoped<IApprovalDueDateRepository, ApprovalDueDateRepository>();
+builder.Services.AddScoped<IApprovalDueDateService, ApprovalDueDateService>();
 builder.Services.AddScoped<IDocumentApprovalRouter, DocumentApprovalRouterAdapter>();
 builder.Services.AddScoped<IDocumentService, DocumentService>();
 builder.Services.AddScoped<DocumentDeletionService>();

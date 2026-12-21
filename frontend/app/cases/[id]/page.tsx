@@ -11,6 +11,7 @@ import {
   isReassignablePendingStatus,
   isNonPendingItemStatus,
 } from "@/features/approvals/components/ReassignPendingReviewCard";
+import { SetStepDueDateControl } from "@/features/approvals/components/SetStepDueDateControl";
 
 export interface CaseDetailChecklistItem {
   id: string;
@@ -492,28 +493,46 @@ function CaseDetailContent() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-medium">
-                        {caseData.approvalSteps.map((step) => (
-                          <tr key={step.id} className="hover:bg-slate-50/60 transition">
-                            <td className="py-4 px-6 font-semibold text-slate-900">{step.step}</td>
-                            <td className="py-4 px-6 text-slate-700">{step.reviewer}</td>
-                            <td className="py-4 px-6 text-slate-600">{step.dueDateDisplay}</td>
-                            <td className="py-4 px-6">
-                              {step.status === "Approved" ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-                                  Approved
-                                </span>
-                              ) : step.status === "Pending review" ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/60">
-                                  Pending review
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-600 border border-amber-200/60">
-                                  Awaiting prior step
-                                </span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
+                        {caseData.approvalSteps.map((step) => {
+                          const linkedItem = step.caseChecklistItemId
+                            ? caseData.checklistItems.find(
+                                (item) => item.id === step.caseChecklistItemId
+                              )
+                            : undefined;
+                          return (
+                            <tr key={step.id} className="hover:bg-slate-50/60 transition">
+                              <td className="py-4 px-6 font-semibold text-slate-900 align-top">{step.step}</td>
+                              <td className="py-4 px-6 text-slate-700 align-top">{step.reviewer}</td>
+                              <td className="py-4 px-6 text-slate-600 align-top">
+                                <div>{step.dueDateDisplay}</div>
+                                <SetStepDueDateControl
+                                  stepId={step.id}
+                                  stepStatus={step.status}
+                                  checklistItemStatus={linkedItem?.status}
+                                  currentDueDate={step.dueDate}
+                                  onUpdated={async () => {
+                                    await loadCaseDetail();
+                                  }}
+                                />
+                              </td>
+                              <td className="py-4 px-6 align-top">
+                                {step.status === "Approved" ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
+                                    Approved
+                                  </span>
+                                ) : step.status === "Pending review" ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/60">
+                                    Pending review
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-600 border border-amber-200/60">
+                                    Awaiting prior step
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
